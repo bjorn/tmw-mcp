@@ -100,6 +100,40 @@ class TestNavigation(unittest.TestCase):
                         .startswith('Error: no walkable route'))
         self.client._walk_step.assert_not_called()
 
+    def test_lists_warp_labels_and_destinations_from_tmx(self):
+        tmx = b'''<map width="5" height="2" tilewidth="32" tileheight="32">
+          <layer name="Collision"><data encoding="csv">
+            0,0,0,0,0,0,0,0,0,0
+          </data></layer>
+          <objectgroup>
+            <object type="warp" name="To Hurnscald" x="32" y="0">
+              <properties>
+                <property name="dest_map" value="009-1"/>
+                <property name="dest_x" value="25"/>
+                <property name="dest_y">36</property>
+              </properties>
+            </object>
+            <object type="warp" name="To Woodland" x="0" y="32"/>
+            <object type="warp" x="128" y="0">
+              <properties>
+                <property name="dest_map" value="018-1"/>
+                <property name="dest_x" value="invalid"/>
+                <property name="dest_y" value="97"/>
+              </properties>
+            </object>
+          </objectgroup>
+        </map>'''
+        self.client.player.map_name = 'warp-metadata-test'
+        with patch('tmw_mcp.maps.default_manager') as manager:
+            manager.return_value.ready.return_value = True
+            manager.return_value.open.return_value = tmx
+            result = execute_tool_command(self.client, 'reachable_exits', {})
+        self.assertIn('(1, 0): 1 step; To Hurnscald; '
+                      'destination map 009-1 at (25, 36)', result)
+        self.assertIn('(0, 1): 1 step; To Woodland; destination map unknown', result)
+        incomplete = next(line for line in result.splitlines() if '(4, 0)' in line)
+        self.assertTrue(incomplete.endswith('destination map 018-1'))
+
     def test_exit_route_detours_around_other_warp(self):
         cmap = CollisionMap('test', 5, 2, [[True] * 5 for _ in range(2)],
                             [(2, 0, 1, 1), (4, 0, 1, 1)])

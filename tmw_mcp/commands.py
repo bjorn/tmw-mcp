@@ -128,10 +128,21 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
         exits = cmap.reachable_exits(p.x, p.y)
         if not exits:
             return f'No reachable exits from ({p.x}, {p.y}) on {p.map_name}'
-        return '\n'.join([
-            f'Reachable exits on {p.map_name} (nearest first):',
-            *(f'  ({x}, {y}): {steps} steps' for x, y, steps in exits),
-        ])
+        lines = [f'Reachable exits on {p.map_name} (nearest first):']
+        for entry in exits:
+            dest = entry.destination
+            unit = 'step' if entry.steps == 1 else 'steps'
+            line = f'  ({entry.x}, {entry.y}): {entry.steps} {unit}'
+            if dest.name:
+                line += f'; {dest.name}'
+            if dest.map_id:
+                line += f'; destination map {dest.map_id}'
+                if dest.arrival is not None:
+                    line += f' at {dest.arrival}'
+            else:
+                line += '; destination map unknown'
+            lines.append(line)
+        return '\n'.join(lines)
 
     elif cmd == 'walk' or cmd == 'go_to_exit':
         x, y = kw.get('x'), kw.get('y')
@@ -476,7 +487,8 @@ TOOL_SPECS: list[dict] = [
           {'x': _int('X coordinate'), 'y': _int('Y coordinate')},
           ['x', 'y']),
     _spec('reachable_exits', 'List reachable warp tiles on the current map, '
-          'nearest first by walking distance. Destinations are not known.'),
+          'nearest first by walking distance. Includes map-data labels, '
+          'destination map IDs and arrival coordinates when available.'),
     _spec('go_to_exit', 'Walk onto a warp tile on the current map. Use '
           'coordinates returned by reachable_exits.',
           {'x': _int('Warp tile X'), 'y': _int('Warp tile Y')}, ['x', 'y']),

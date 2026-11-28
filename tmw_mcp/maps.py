@@ -11,15 +11,32 @@ import heapq
 import math
 import xml.etree.ElementTree as ET
 from collections import deque
+from dataclasses import dataclass
 
 from .resources import default_manager
+
+
+@dataclass(frozen=True)
+class WarpDestination:
+    name: str = ''
+    map_id: str = ''
+    arrival: tuple[int, int] | None = None
+
+
+@dataclass(frozen=True)
+class ReachableExit:
+    x: int
+    y: int
+    steps: int
+    destination: WarpDestination = WarpDestination()
 
 
 class CollisionMap:
     """Parsed collision data for a single map."""
 
     def __init__(self, name: str, width: int, height: int, data: list[list[bool]],
-                 warps: list[tuple[int, int, int, int]] | None = None):
+                 warps: list[tuple[int, int, int, int]] | None = None,
+                 *, warp_destinations: list[WarpDestination] | None = None):
         self.name = name
         self.width = width
         self.height = height
@@ -27,6 +44,8 @@ class CollisionMap:
         self.data = data
         # warps: list of (tile_x, tile_y, tile_w, tile_h) rectangles
         self.warps = warps or []
+        self.warp_destinations = warp_destinations or [
+            WarpDestination() for _ in self.warps]
 
     def is_walkable(self, x: int, y: int) -> bool:
         if 0 <= x < self.width and 0 <= y < self.height:
@@ -84,8 +103,8 @@ class CollisionMap:
                 continue
             yield nx, ny
 
-    def reachable_exits(self, x: int, y: int) -> list[tuple[int, int, int]]:
-        """Return (x, y, steps) for the nearest reachable tile of each warp."""
+    def reachable_exits(self, x: int, y: int) -> list[ReachableExit]:
+        """Find the nearest reachable entrance tile and metadata for each warp."""
         if not self.is_walkable(x, y) or not self.warps:
             return []
         exits_by_tile = {}
@@ -102,9 +121,11 @@ class CollisionMap:
             cx, cy, steps = frontier.popleft()
             warps = exits_by_tile.get((cx, cy), ())
             if warps and steps:
-                if remaining.intersection(warps):
-                    exits.append((cx, cy, steps))
-                    remaining.difference_update(warps)
+                for i in warps:
+                    if i in remaining:
+                        exits.append(ReachableExit(
+                            cx, cy, steps, self.warp_destinations[i]))
+                        remaining.remove(i)
                 continue  # Stepping onto a warp ends this route.
             for tile in self._neighbors(cx, cy):
                 if tile not in seen:
@@ -227,6 +248,7 @@ def load_collision(map_name: str) -> CollisionMap | None:
     tile_w = int(root.get('tilewidth', 32))
     tile_h = int(root.get('tileheight', 32))
     warps = []
+    destinations = []
     for objgroup in root.findall('objectgroup'):
         for obj in objgroup.findall('object'):
             if obj.get('type', '').lower() == 'warp':
@@ -237,8 +259,20 @@ def load_collision(map_name: str) -> CollisionMap | None:
                 # Convert pixel coords to tile coords
                 warps.append((px // tile_w, py // tile_h,
                               max(1, pw // tile_w), max(1, ph // tile_h)))
+                properties = {p.get('name'): p.get('value', p.text or '').strip()
+                              for p in obj.findall('properties/property')}
+                try:
+                    arrival = (int(properties['dest_x']),
+                               int(properties['dest_y']))
+                except (KeyError, ValueError):
+                    arrival = None
+                destinations.append(WarpDestination(
+                    name=obj.get('name', '').strip(),
+                    map_id=properties.get('dest_map', ''),
+                    arrival=arrival))
 
-    cmap = CollisionMap(map_name, map_width, map_height, collision_data, warps)
+    cmap = CollisionMap(map_name, map_width, map_height, collision_data, warps,
+                        warp_destinations=destinations)
     _cache[map_name] = cmap
     return cmap
 
