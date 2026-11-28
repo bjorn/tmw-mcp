@@ -1050,8 +1050,8 @@ class GameClient:
         dx, dy = x - px, y - py
         adx, ady = abs(dx), abs(dy)
         max_dist = 30  # headroom under server MAX_WALKPATH=48
-        if adx + ady > max_dist and adx + ady > 0:
-            scale = max_dist / max(adx, ady) if max(adx, ady) > 0 else 1
+        if max(adx, ady) > max_dist:
+            scale = max_dist / max(adx, ady)
             x = px + int(dx * scale)
             y = py + int(dy * scale)
             adx, ady = abs(x - px), abs(y - py)
@@ -1067,7 +1067,7 @@ class GameClient:
         self._walk_response_received = False
         self.map_conn.send_packet(build_walk(x, y))
 
-    def walk_path(self, x: int, y: int, callback=None):
+    def walk_path(self, x: int, y: int, callback=None, *, avoid_warps=False):
         """Walk to (x,y) using A* pathfinding. Calls callback(success, x, y) on completion."""
         from .maps import load_collision
         self._cancel_path()
@@ -1076,20 +1076,30 @@ class GameClient:
 
         cmap = load_collision(self.player.map_name)
         if cmap is None:
+            if avoid_warps:
+                self._path_goal = None
+                self._path_callback = None
+                if callback:
+                    callback(False, x, y)
+                return
             # No collision data — fall back to direct walk
             self._walk_step(x, y)
             self._path_queue = []
             return
 
-        path = cmap.find_path(self.player.x, self.player.y, x, y)
+        path = cmap.find_path(self.player.x, self.player.y, x, y,
+                              avoid_warps=avoid_warps)
         if path is None:
             self._path_goal = None
+            self._path_callback = None
             if callback:
                 callback(False, x, y)
             return
 
         if len(path) <= 1:
             # Already there
+            self._path_goal = None
+            self._path_callback = None
             if callback:
                 callback(True, x, y)
             return

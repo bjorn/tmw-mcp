@@ -120,14 +120,54 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
         client.party_leave()
         return 'Left party'
 
-    elif cmd == 'walk':
+    elif cmd == 'reachable_exits':
+        p = client.player
+        cmap = load_collision(p.map_name)
+        if cmap is None:
+            return f'Error: no collision data for {p.map_name}'
+        exits = cmap.reachable_exits(p.x, p.y)
+        if not exits:
+            return f'No reachable exits from ({p.x}, {p.y}) on {p.map_name}'
+        return '\n'.join([
+            f'Reachable exits on {p.map_name} (nearest first):',
+            *(f'  ({x}, {y}): {steps} steps' for x, y, steps in exits),
+        ])
+
+    elif cmd == 'walk' or cmd == 'go_to_exit':
+        x, y = kw.get('x'), kw.get('y')
+        if any(type(v) is not int or not 0 <= v < 1024 for v in (x, y)):
+            return 'Error: walk coordinates must be integers from 0 to 1023'
+        p = client.player
+        cmap = load_collision(p.map_name)
+        is_exit = cmd == 'go_to_exit'
+        if is_exit:
+            if cmap is None:
+                return f'Error: no collision data for {p.map_name}'
+            if not cmap.is_warp(x, y) or (x, y) == (p.x, p.y):
+                return f'Error: ({x}, {y}) is not an exit to walk onto; use reachable_exits'
+        elif cmap is None and max(abs(x - p.x), abs(y - p.y)) > 20:
+            return f'Error: no collision data for a long walk on {p.map_name}'
+
+        outcome = None
+
         def on_walk_done(success, x, y):
+            nonlocal outcome
+            outcome = success
             if success:
                 notify(f'[Walk] Arrived at ({x},{y})')
             else:
                 notify(f'[Walk] Failed to reach ({x},{y})')
-        client.walk_path(kw['x'], kw['y'], callback=on_walk_done)
-        return f'Pathfinding walk to ({kw["x"]},{kw["y"]})'
+
+        if is_exit:
+            client.walk_path(x, y, callback=on_walk_done, avoid_warps=True)
+        else:
+            client.walk_path(x, y, callback=on_walk_done)
+        if outcome is False:
+            return f'Error: no walkable route to ({x},{y}) on {p.map_name}'
+        if outcome is True:
+            return f'Already at ({x},{y})'
+        return (f'Walking to exit ({x},{y}) on {p.map_name}' if is_exit
+                else f'Pathfinding walk to ({x},{y})')
 
     elif cmd == 'attack':
         target_id = kw['target_id']
@@ -435,6 +475,11 @@ TOOL_SPECS: list[dict] = [
           'Sends a channel notification on arrival or failure.',
           {'x': _int('X coordinate'), 'y': _int('Y coordinate')},
           ['x', 'y']),
+    _spec('reachable_exits', 'List reachable warp tiles on the current map, '
+          'nearest first by walking distance. Destinations are not known.'),
+    _spec('go_to_exit', 'Walk onto a warp tile on the current map. Use '
+          'coordinates returned by reachable_exits.',
+          {'x': _int('Warp tile X'), 'y': _int('Warp tile Y')}, ['x', 'y']),
     _spec('face', 'Change facing direction (0=south, 2=west, 4=north, 6=east).',
           {'direction': _int('Direction')}, ['direction']),
     _spec('sit', 'Sit down.'),

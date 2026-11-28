@@ -10,6 +10,7 @@ walkable tiles and the object layer for warp rectangles.
 import heapq
 import math
 import xml.etree.ElementTree as ET
+from collections import deque
 
 from .resources import default_manager
 
@@ -72,8 +73,48 @@ class CollisionMap:
         return '\n'.join(lines)
 
 
+    def _neighbors(self, x, y):
+        for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1),
+                       (-1, -1), (-1, 1), (1, -1), (1, 1)):
+            nx, ny = x + dx, y + dy
+            if not self.is_walkable(nx, ny):
+                continue
+            if dx and dy and not (self.is_walkable(nx, y)
+                                  and self.is_walkable(x, ny)):
+                continue
+            yield nx, ny
+
+    def reachable_exits(self, x: int, y: int) -> list[tuple[int, int, int]]:
+        """Return (x, y, steps) for the nearest reachable tile of each warp."""
+        if not self.is_walkable(x, y) or not self.warps:
+            return []
+        exits_by_tile = {}
+        for i, (wx, wy, width, height) in enumerate(self.warps):
+            for tx in range(max(0, wx), min(self.width, wx + width)):
+                for ty in range(max(0, wy), min(self.height, wy + height)):
+                    if self.is_walkable(tx, ty):
+                        exits_by_tile.setdefault((tx, ty), []).append(i)
+        remaining = set(range(len(self.warps)))
+        seen = {(x, y)}
+        frontier = deque([(x, y, 0)])
+        exits = []
+        while frontier and remaining:
+            cx, cy, steps = frontier.popleft()
+            warps = exits_by_tile.get((cx, cy), ())
+            if warps and steps:
+                if remaining.intersection(warps):
+                    exits.append((cx, cy, steps))
+                    remaining.difference_update(warps)
+                continue  # Stepping onto a warp ends this route.
+            for tile in self._neighbors(cx, cy):
+                if tile not in seen:
+                    seen.add(tile)
+                    frontier.append((*tile, steps + 1))
+        return exits
+
     def find_path(self, sx: int, sy: int, gx: int, gy: int,
-                  max_nodes: int = 50000) -> list[tuple[int, int]] | None:
+                  max_nodes: int = 50000, *,
+                  avoid_warps: bool = False) -> list[tuple[int, int]] | None:
         """A* pathfinding from (sx,sy) to (gx,gy). Returns list of (x,y) or None."""
         if not self.is_walkable(gx, gy) or not self.is_walkable(sx, sy):
             return None
@@ -92,8 +133,6 @@ class CollisionMap:
         g_score = {(sx, sy): 0.0}
         came_from = {}
         visited = 0
-
-        DIRS = [(-1,0),(1,0),(0,-1),(0,1),(-1,-1),(-1,1),(1,-1),(1,1)]
 
         while open_heap:
             f, _, cx, cy = heapq.heappop(open_heap)
@@ -114,15 +153,10 @@ class CollisionMap:
             if visited > max_nodes:
                 return None
 
-            for ddx, ddy in DIRS:
-                nx, ny = cx + ddx, cy + ddy
-                if not self.is_walkable(nx, ny):
+            for nx, ny in self._neighbors(cx, cy):
+                if avoid_warps and (nx, ny) != (gx, gy) and self.is_warp(nx, ny):
                     continue
-                # Prevent corner-cutting for diagonals
-                if ddx != 0 and ddy != 0:
-                    if not self.is_walkable(cx + ddx, cy) or not self.is_walkable(cx, cy + ddy):
-                        continue
-                cost = SQRT2 if (ddx != 0 and ddy != 0) else 1.0
+                cost = SQRT2 if nx != cx and ny != cy else 1.0
                 ng = cur_g + cost
                 if ng < g_score.get((nx, ny), float('inf')):
                     g_score[(nx, ny)] = ng
