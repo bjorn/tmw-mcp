@@ -38,6 +38,7 @@ class CollisionMap:
                  warps: list[tuple[int, int, int, int]] | None = None,
                  *, warp_destinations: list[WarpDestination] | None = None):
         self.name = name
+        self.title = ''
         self.width = width
         self.height = height
         # data[y][x] = True means walkable
@@ -273,6 +274,9 @@ def load_collision(map_name: str) -> CollisionMap | None:
 
     cmap = CollisionMap(map_name, map_width, map_height, collision_data, warps,
                         warp_destinations=destinations)
+    title = root.find("./properties/property[@name='name']")
+    if title is not None:
+        cmap.title = ' '.join((title.get('value') or title.text or '').split())[:120]
     _cache[map_name] = cmap
     return cmap
 

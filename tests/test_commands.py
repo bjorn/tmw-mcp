@@ -19,7 +19,7 @@ if REPO_ROOT not in sys.path:
 from tmw_mcp.commands import TOOL_SPECS, execute_tool_command
 from tmw_mcp import mcp_server
 from tmw_mcp.game import GameClient
-from tmw_mcp.maps import CollisionMap
+from tmw_mcp.maps import CollisionMap, load_collision
 from tmw_mcp.mcp_server import mcp
 from tmw_mcp.packets import build_walk
 
@@ -102,6 +102,7 @@ class TestNavigation(unittest.TestCase):
 
     def test_lists_warp_labels_and_destinations_from_tmx(self):
         tmx = b'''<map width="5" height="2" tilewidth="32" tileheight="32">
+          <properties><property name="name" value="Hurnscald Indoor"/></properties>
           <layer name="Collision"><data encoding="csv">
             0,0,0,0,0,0,0,0,0,0
           </data></layer>
@@ -128,6 +129,7 @@ class TestNavigation(unittest.TestCase):
             manager.return_value.ready.return_value = True
             manager.return_value.open.return_value = tmx
             result = execute_tool_command(self.client, 'reachable_exits', {})
+            self.assertEqual(load_collision(self.client.player.map_name).title, 'Hurnscald Indoor')
         self.assertIn('(1, 0): 1 step; To Hurnscald; '
                       'destination map 009-1 at (25, 36)', result)
         self.assertIn('(0, 1): 1 step; To Woodland; destination map unknown', result)

@@ -114,6 +114,7 @@ def _parse_root(root: ET.Element) -> None:
             weight = -1
         _meta_cache[iid] = {
             'name': name,
+            'description': ' '.join(item.get('description', '').split())[:600],
             'attack_range': ar_int,
             'type': item.get('type') or None,
             'weight': weight if weight >= 0 else None,
@@ -125,6 +126,21 @@ def item_name(item_id: int) -> str:
     """Get item name by ID, or ``item#ID`` if unknown."""
     load_item_names()
     return _name_cache.get(item_id, f'item#{item_id}')
+
+
+def describe_item(selector: str) -> str:
+    """Client facts only; flavor text is not a price, drop table or quest flag."""
+    load_item_names()
+    matches = [i for i, name in _name_cache.items() if str(i) == selector or
+               name.casefold() == selector.casefold()]
+    if len(matches) != 1:
+        return ('Multiple items match; use an item ID.' if matches else
+                'No matching item in available client data.')
+    iid = matches[0]
+    info = _meta_cache[iid]
+    return (f'Client item data: {info["name"]} (ID {iid}){sale_warning(iid)}; '
+            f'type: {info["type"] or "unknown"}; {stack_weight_text(iid, 1)}. '
+            f'Description: {info["description"] or "not provided"}')
 
 
 def item_weight(item_id: int) -> int | None:
