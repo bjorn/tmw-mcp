@@ -16,7 +16,7 @@ import logging
 
 from .bot import is_safe_message
 from .game import GameClient
-from .items import item_name, item_weight, load_text, pickup_weight_text, stack_weight_text
+from .items import item_name, item_weight, load_text, pickup_weight_text, sale_warning, stack_weight_text
 from .maps import load_collision
 from .monsters import being_display_name
 
@@ -85,7 +85,8 @@ def format_inventory(client: GameClient) -> str:
     for idx in sorted(client.inventory.keys()):
         item = client.inventory[idx]
         equipped = ' [EQUIPPED]' if item.equipped else ''
-        lines.append(f'  [slot {idx}; item ID {item.name_id}] {item_name(item.name_id)} x{item.amount}{equipped}; '
+        lines.append(f'  [slot {idx}; item ID {item.name_id}] {item_name(item.name_id)} x{item.amount}'
+                     f'{equipped}{sale_warning(item.name_id)}; '
                      f'{stack_weight_text(item.name_id, item.amount)}')
     if not client.inventory:
         lines.append('(empty)')

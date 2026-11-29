@@ -117,6 +117,7 @@ def _parse_root(root: ET.Element) -> None:
             'attack_range': ar_int,
             'type': item.get('type') or None,
             'weight': weight if weight >= 0 else None,
+            'sell_protected': item.get('sellProtected', '').strip().lower() in ('true', '1'),
         }
 
 
@@ -130,6 +131,12 @@ def item_weight(item_id: int) -> int | None:
     """Raw server weight units per item, as advertised by client data."""
     load_item_names()
     return _meta_cache.get(item_id, {}).get('weight')
+
+
+def sale_warning(item_id: int) -> str:
+    """Display hint from client data, not a server restriction or part of the name."""
+    load_item_names()
+    return ' [do not sell]' if _meta_cache.get(item_id, {}).get('sell_protected') else ''
 
 
 def stack_weight_text(item_id: int, amount: int) -> str:

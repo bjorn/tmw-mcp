@@ -20,6 +20,20 @@ from tmw_mcp.packets import InventoryItem, ItemRemove, parse_packet
 
 class FloorItemTest(unittest.TestCase):
 
+    def test_inventory_marks_only_explicitly_sell_protected_items(self):
+        client = GameClient()
+        with patch.dict(items._meta_cache, {}, clear=True), patch.dict(items._name_cache, {}), \
+                patch.object(items, '_loaded', True):
+            items._parse_xml(b'<items><item id="808" name="Towel" sellProtected="true"/>'
+                             b'<item id="1" name="Plain" sellProtected="false"/>'
+                             b'<item id="2" name="Other"/></items>')
+            for idx, iid in enumerate((808, 1, 2, 999), 2):
+                client.inventory[idx] = InventoryItem(index=idx, name_id=iid, amount=1)
+            inventory = format_inventory(client)
+            self.assertIn('Towel x1 [do not sell]', inventory)
+            self.assertEqual(inventory.count('[do not sell]'), 1)
+            self.assertEqual(items.item_name(808), 'Towel')
+
     def test_shop_sell_quote_uses_actual_price_not_base_price(self):
         packet = parse_packet(0x00c7, struct.pack('<HHHII', 0x00c7, 14, 27, 50, 55))
         self.assertEqual(packet.items, [{'index': 27, 'price': 55}])
