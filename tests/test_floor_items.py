@@ -21,14 +21,20 @@ from tmw_mcp.packets import InventoryItem, ItemRemove, parse_packet
 class FloorItemTest(unittest.TestCase):
 
     def test_item_lore_distinguishes_duplicate_names_from_exact_ids(self):
+        client = GameClient()
         with patch.dict(items._meta_cache, {}, clear=True), patch.dict(items._name_cache, {}, clear=True), \
                 patch.object(items, '_loaded', True):
             items._parse_xml(b'<items><item id="1" name="Powder" description="Fine dust."/>'
-                             b'<item id="2" name="Powder"/></items>')
-            self.assertIn('Multiple items', items.describe_item('powder'))
-            self.assertIn('Description: Fine dust.', items.describe_item('1'))
-            self.assertIn('not provided', items.describe_item('2'))
-            self.assertIn('No matching', items.describe_item('3'))
+                             b'<item id="2" name="Powder"/>'
+                             b'<item id="3" name="Plain Towel" description="Soft cloth."/></items>')
+            for selector, expected in (('powder', 'Multiple items'),
+                                       ('1', 'Description: Fine dust.'),
+                                       ('2', 'Description: not provided'),
+                                       (' plain towel ', 'Description: Soft cloth.'),
+                                       ('4', 'No matching')):
+                with self.subTest(selector=selector):
+                    result = execute_tool_command(client, 'item_lore', {'item': selector})
+                    self.assertIn(expected, result)
 
     def test_inventory_marks_only_explicitly_sell_protected_items(self):
         client = GameClient()

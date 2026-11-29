@@ -19,7 +19,7 @@ if REPO_ROOT not in sys.path:
 from tmw_mcp.commands import TOOL_SPECS, execute_tool_command
 from tmw_mcp import mcp_server
 from tmw_mcp.game import GameClient
-from tmw_mcp.maps import CollisionMap, load_collision
+from tmw_mcp.maps import CollisionMap
 from tmw_mcp.mcp_server import mcp
 from tmw_mcp.packets import build_walk
 
@@ -93,6 +93,7 @@ class TestNavigation(unittest.TestCase):
         cmap = CollisionMap('test', 9, 1, [[True] * 9],
                             [(2, 0, 2, 1), (7, 0, 1, 1)])
         result = self.run_command(cmap, 'reachable_exits')
+        self.assertTrue(result.startswith('Reachable exits on test (nearest first):'))
         self.assertIn('(2, 0): 2 steps', result)
         self.assertNotIn('(3, 0)', result)
         self.assertNotIn('(7, 0)', result)
@@ -129,7 +130,14 @@ class TestNavigation(unittest.TestCase):
             manager.return_value.ready.return_value = True
             manager.return_value.open.return_value = tmx
             result = execute_tool_command(self.client, 'reachable_exits', {})
-            self.assertEqual(load_collision(self.client.player.map_name).title, 'Hurnscald Indoor')
+            state = execute_tool_command(self.client, 'state', {})
+            minimap = execute_tool_command(self.client, 'map', {})
+            status = self.client.status_summary()
+        label = 'warp-metadata-test (Hurnscald Indoor)'
+        self.assertTrue(result.startswith(f'Reachable exits on {label} (nearest first):'))
+        self.assertIn(f'map: {label}\n', state)
+        self.assertTrue(minimap.startswith(f'Map around (0,0) on {label}:\n'))
+        self.assertIn(f'Map: {label} (0,0)', status)
         self.assertIn('(1, 0): 1 step; To Hurnscald; '
                       'destination map 009-1 at (25, 36)', result)
         self.assertIn('(0, 1): 1 step; To Woodland; destination map unknown', result)

@@ -16,8 +16,11 @@ import logging
 
 from .bot import is_safe_message
 from .game import GameClient
-from .items import item_name, item_weight, load_text, pickup_weight_text, sale_warning, stack_weight_text
-from .maps import load_collision
+from .items import (
+    describe_item, item_name, item_weight, load_text, pickup_weight_text,
+    sale_warning, stack_weight_text,
+)
+from .maps import load_collision, map_label
 from .monsters import being_display_name
 
 log = logging.getLogger(__name__)
@@ -30,9 +33,10 @@ def _default_notify(content: str) -> None:
 def format_game_state(client: GameClient) -> str:
     """Format full game state as a string."""
     p = client.player
+    cmap = load_collision(p.map_name)
     lines = [
         f'character: {p.char_name}',
-        f'map: {p.map_name}',
+        f'map: {map_label(p.map_name, cmap)}',
         f'position: {p.x},{p.y}',
         f'hp: {p.hp}/{p.max_hp}',
         f'sp: {p.sp}/{p.max_sp}',
@@ -102,6 +106,9 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
     elif cmd == 'inventory':
         return format_inventory(client)
 
+    elif cmd == 'item_lore':
+        return describe_item(kw['item'].strip())
+
     elif cmd == 'say':
         msg = kw['message']
         if not is_safe_message(msg):
@@ -131,10 +138,11 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
         cmap = load_collision(p.map_name)
         if cmap is None:
             return f'Error: no collision data for {p.map_name}'
+        current_map = map_label(p.map_name, cmap)
         exits = cmap.reachable_exits(p.x, p.y)
         if not exits:
-            return f'No reachable exits from ({p.x}, {p.y}) on {p.map_name}'
-        lines = [f'Reachable exits on {p.map_name} (nearest first):']
+            return f'No reachable exits from ({p.x}, {p.y}) on {current_map}'
+        lines = [f'Reachable exits on {current_map} (nearest first):']
         for entry in exits:
             dest = entry.destination
             unit = 'step' if entry.steps == 1 else 'steps'
@@ -438,13 +446,14 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
         return f'Attack range set to {attack_range}'
 
     elif cmd == 'map':
-        cmap = load_collision(client.player.map_name)
+        p = client.player
+        cmap = load_collision(p.map_name)
         if cmap:
             view = cmap.render_around(
-                client.player.x, client.player.y, kw.get('radius', 10),
+                p.x, p.y, kw.get('radius', 10),
                 beings=client.beings, items=client.floor_items)
-            return f'Map around ({client.player.x},{client.player.y}):\n{view}'
-        return f'No collision data for {client.player.map_name}'
+            return f'Map around ({p.x},{p.y}) on {map_label(p.map_name, cmap)}:\n{view}'
+        return f'No collision data for {p.map_name}'
 
     return f'Unknown command: {cmd}'
 
@@ -484,9 +493,11 @@ _int = _typed('integer')
 _bool = _typed('boolean')
 
 TOOL_SPECS: list[dict] = [
-    _spec('state', 'Get current game state: character info, position, '
+    _spec('state', 'Get current game state: character info, map ID and title, position, '
           'HP/SP, nearby beings, floor items.'),
     _spec('inventory', 'List inventory items.'),
+    _spec('item_lore', 'Look up an item description, type, and weight from client data.',
+          {'item': _str('Exact item name or item ID as text')}, ['item']),
     _spec('online', 'Get list of all players currently online.',
           command='online_list'),
     _spec('say', 'Send a public chat message in-game.',
@@ -503,7 +514,7 @@ TOOL_SPECS: list[dict] = [
           {'x': _int('X coordinate'), 'y': _int('Y coordinate')},
           ['x', 'y']),
     _spec('reachable_exits', 'List reachable warp tiles on the current map, '
-          'nearest first by walking distance. Includes map-data labels, '
+          'nearest first by walking distance. Includes the current map title, warp labels, '
           'destination map IDs and arrival coordinates when available.'),
     _spec('go_to_exit', 'Walk onto a warp tile on the current map. Use '
           'coordinates returned by reachable_exits.',

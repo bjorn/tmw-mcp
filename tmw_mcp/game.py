@@ -1390,11 +1390,14 @@ class GameClient:
 
     def status_summary(self) -> str:
         """Return a brief status string."""
+        from .maps import load_collision, map_label
+
         p = self.player
+        cmap = load_collision(p.map_name)
         lines = [
             f'{p.char_name} Lv.{p.base_level}/{p.job_level} '
             f'HP:{p.hp}/{p.max_hp} SP:{p.sp}/{p.max_sp}',
-            f'Map: {p.map_name} ({p.x},{p.y})',
+            f'Map: {map_label(p.map_name, cmap)} ({p.x},{p.y})',
             f'EXP: {p.base_exp}/{p.next_base_exp} '
             f'Job: {p.job_exp}/{p.next_job_exp} Zeny: {p.zeny}',
             f'STR:{p.str_} AGI:{p.agi} VIT:{p.vit} '

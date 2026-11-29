@@ -193,6 +193,11 @@ class CollisionMap:
 _cache: dict[str, CollisionMap] = {}
 
 
+def map_label(map_name: str, cmap: CollisionMap | None) -> str:
+    """Show the map ID alongside the client-data title when available."""
+    return f'{map_name} ({cmap.title})' if cmap and cmap.title else map_name
+
+
 def load_collision(map_name: str) -> CollisionMap | None:
     """Load collision data for a map.
 

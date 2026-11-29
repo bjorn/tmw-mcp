@@ -13,7 +13,9 @@ import sys
 import time
 
 from .bot import run_auto_behaviors
+from .commands import execute_tool_command
 from .game import GameClient, Being, FloorItem
+from .maps import load_collision, map_label
 from .packets import (
     BeingVisible, BeingMove, BeingSpawn, BeingRemove,
     BeingAction, ChatMessage, WhisperMessage, GmChat,
@@ -67,7 +69,8 @@ def print_event(event, client: GameClient):
         print('  [Type "choose N" to pick]')
 
     elif etype == 'map_change':
-        print(f'  [Warped to {data.map_name} ({data.x},{data.y})]')
+        label = map_label(data.map_name, load_collision(data.map_name))
+        print(f'  [Warped to {label} ({data.x},{data.y})]')
 
     elif etype == 'action':
         if data.damage > 0:
@@ -101,6 +104,7 @@ Commands:
   status / s         - Show player status
   look / l           - Show nearby beings
   items              - Show nearby items on ground
+  item_lore NAME/ID  - Look up an item description by exact name or item ID
   walk X Y / w X Y   - Walk to position
   say MESSAGE        - Chat to nearby players
   whisper NAME MSG   - Send private message
@@ -126,8 +130,10 @@ Commands:
 
 def run_interactive(client: GameClient):
     """Main interactive loop."""
-    print(f'\nLogged in as {client.player.char_name}!')
-    print(f'Map: {client.player.map_name} ({client.player.x},{client.player.y})')
+    p = client.player
+    label = map_label(p.map_name, load_collision(p.map_name))
+    print(f'\nLogged in as {p.char_name}!')
+    print(f'Map: {label} ({p.x},{p.y})')
     print('Type "help" for commands.\n')
 
     # Request names for beings we can see
@@ -199,6 +205,12 @@ def run_interactive(client: GameClient):
                 for item in items[:20]:
                     print(f'  [{item.block_id}] item#{item.name_id} x{item.amount} '
                           f'at ({item.x},{item.y})')
+
+            elif cmd == 'item_lore':
+                if args:
+                    print(execute_tool_command(client, cmd, {'item': args}))
+                else:
+                    print('  Usage: item_lore NAME/ID')
 
             elif cmd in ('walk', 'w'):
                 xy = args.split()

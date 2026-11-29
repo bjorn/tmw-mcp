@@ -168,6 +168,11 @@ Set `TMW_DASHBOARD_PORT=8765` (or pass `--dashboard-port 8765` to any CLI entry)
 
 The same modules also work via `python -m tmw_mcp.mcp_shim` etc, so you don't need to install to try them.
 
+Use `item_lore NAME/ID` in the CLI or call the MCP tool `item_lore` with an
+exact item name or ID as text. The CLI `status` command and MCP `state`, `map`,
+and `reachable_exits` tools show the current map title alongside its ID when
+the title is available in client data.
+
 ## Running from source
 
 ```bash
