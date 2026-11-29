@@ -16,7 +16,7 @@ import logging
 
 from .bot import is_safe_message
 from .game import GameClient
-from .items import item_name
+from .items import item_name, item_weight, load_text, pickup_weight_text, stack_weight_text
 from .maps import load_collision
 from .monsters import being_display_name
 
@@ -42,7 +42,7 @@ def format_game_state(client: GameClient) -> str:
         f'zeny: {p.zeny}',
         f'stats: STR:{p.str_} AGI:{p.agi} VIT:{p.vit} INT:{p.int_} DEX:{p.dex} LUK:{p.luk}',
         f'status_point: {p.status_point}',
-        f'weight: {p.weight}/{p.max_weight}',
+        f'weight: {load_text(p.weight, p.max_weight)}',
         '',
         'nearby_beings:',
     ]
@@ -54,7 +54,9 @@ def format_game_state(client: GameClient) -> str:
     lines.append('')
     lines.append('floor_items:')
     for item in client.nearby_items(radius=15):
-        lines.append(f'  [{item.block_id}] {item_name(item.name_id)} x{item.amount} at ({item.x},{item.y})')
+        lines.append(f'  [{item.block_id}] {item_name(item.name_id)} x{item.amount} at '
+                     f'({item.x},{item.y}); '
+                     f'{pickup_weight_text(item.name_id, item.amount, p.weight, p.max_weight)}')
     lines.append('')
     lines.append('npc_dialog:')
     if client.npc_dialog_open and not client.npc_dialog and not client.npc_waiting_next and not client.npc_waiting_close and not client.npc_waiting_choice:
@@ -79,12 +81,15 @@ def format_game_state(client: GameClient) -> str:
 
 def format_inventory(client: GameClient) -> str:
     """Format the inventory as a string."""
-    lines = []
+    lines = [f'Carried weight: {load_text(client.player.weight, client.player.max_weight)}']
     for idx in sorted(client.inventory.keys()):
         item = client.inventory[idx]
         equipped = ' [EQUIPPED]' if item.equipped else ''
-        lines.append(f'  [{idx}] {item_name(item.name_id)} x{item.amount}{equipped}')
-    return '\n'.join(lines) if lines else '(empty)'
+        lines.append(f'  [{idx}] {item_name(item.name_id)} x{item.amount}{equipped}; '
+                     f'{stack_weight_text(item.name_id, item.amount)}')
+    if not client.inventory:
+        lines.append('(empty)')
+    return '\n'.join(lines)
 
 
 def execute_tool_command(client: GameClient, cmd: str, kw: dict,
@@ -204,8 +209,18 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
 
     elif cmd == 'pickup':
         item_id = kw['item_id']
+        item = next((i for i in client.floor_items.values() if i.block_id == item_id), None)
+        if item is None:
+            return f'Error: no visible floor item with id {item_id}'
+        unit = item_weight(item.name_id)
+        capacity = client.player.max_weight
+        if unit is not None and capacity > 0:
+            remaining = max(0, capacity - client.player.weight)
+            if unit * item.amount > remaining:
+                return (f'Error: {item.amount} x {item_name(item.name_id)} weighs '
+                        f'{unit * item.amount}; only {remaining} capacity remaining')
         client.queue_pickup(item_id)
-        return f'Picking up #{item_id}'
+        return f'Picking up #{item_id}; {stack_weight_text(item.name_id, item.amount)} (requested)'
 
     elif cmd == 'npc':
         client.click_npc(kw['npc_id'])

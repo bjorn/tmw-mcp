@@ -18,7 +18,6 @@ from .resources import default_manager
 log = logging.getLogger(__name__)
 
 _name_cache: dict[int, str] = {}
-# id -> {'name': str, 'attack_range': int | None, 'type': str | None}
 _meta_cache: dict[int, dict] = {}
 _loaded = False
 
@@ -109,10 +108,15 @@ def _parse_root(root: ET.Element) -> None:
             ar_int = int(ar) if ar is not None else None
         except ValueError:
             ar_int = None
+        try:
+            weight = int(item.get('weight', ''))
+        except ValueError:
+            weight = -1
         _meta_cache[iid] = {
             'name': name,
             'attack_range': ar_int,
             'type': item.get('type') or None,
+            'weight': weight if weight >= 0 else None,
         }
 
 
@@ -120,6 +124,40 @@ def item_name(item_id: int) -> str:
     """Get item name by ID, or ``item#ID`` if unknown."""
     load_item_names()
     return _name_cache.get(item_id, f'item#{item_id}')
+
+
+def item_weight(item_id: int) -> int | None:
+    """Raw server weight units per item, as advertised by client data."""
+    load_item_names()
+    return _meta_cache.get(item_id, {}).get('weight')
+
+
+def stack_weight_text(item_id: int, amount: int) -> str:
+    unit = item_weight(item_id)
+    if unit is None:
+        return 'weight unknown'
+    return f'weight {unit} each, {unit * amount} total'
+
+
+def pickup_weight_text(item_id: int, amount: int, weight: int, maximum: int) -> str:
+    unit = item_weight(item_id)
+    if unit is None:
+        return 'weight unknown'
+    total = unit * amount
+    text = f'weight {unit} each, {total} total'
+    if maximum > 0:
+        after = weight + total
+        if after > maximum:
+            text += '; too heavy to pick up'
+        elif total and after * 2 >= maximum:
+            text += f'; would carry {100 * after / maximum:.1f}% of capacity'
+    return text
+
+
+def load_text(weight: int, maximum: int) -> str:
+    if maximum <= 0:
+        return f'{weight}, capacity unknown'
+    return f'{weight}/{maximum} ({100 * weight / maximum:.1f}%, {max(0, maximum - weight)} free)'
 
 
 def item_attack_range(item_id: int) -> int | None:
