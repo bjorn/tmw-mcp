@@ -1277,7 +1277,7 @@ def parse_packet(packet_id: int, data: bytes):
             off = 4 + i * 10
             items.append({
                 'index': struct.unpack_from('<H', data, off)[0],
-                'price': struct.unpack_from('<I', data, off + 2)[0],
+                'price': struct.unpack_from('<I', data, off + 6)[0],
             })
         return NpcSellList(items=items)
 

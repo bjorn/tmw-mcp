@@ -85,7 +85,7 @@ def format_inventory(client: GameClient) -> str:
     for idx in sorted(client.inventory.keys()):
         item = client.inventory[idx]
         equipped = ' [EQUIPPED]' if item.equipped else ''
-        lines.append(f'  [{idx}] {item_name(item.name_id)} x{item.amount}{equipped}; '
+        lines.append(f'  [slot {idx}; item ID {item.name_id}] {item_name(item.name_id)} x{item.amount}{equipped}; '
                      f'{stack_weight_text(item.name_id, item.amount)}')
     if not client.inventory:
         lines.append('(empty)')

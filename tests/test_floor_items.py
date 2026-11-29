@@ -20,6 +20,10 @@ from tmw_mcp.packets import InventoryItem, ItemRemove, parse_packet
 
 class FloorItemTest(unittest.TestCase):
 
+    def test_shop_sell_quote_uses_actual_price_not_base_price(self):
+        packet = parse_packet(0x00c7, struct.pack('<HHHII', 0x00c7, 14, 27, 50, 55))
+        self.assertEqual(packet.items, [{'index': 27, 'price': 55}])
+
     def test_weight_preview_and_whole_stack_pickup(self):
         c = GameClient()
         c.player.weight, c.player.max_weight = 16842, 23400
