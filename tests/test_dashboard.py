@@ -109,8 +109,7 @@ class _FakeClient:
             555: _FakeBeing(555, 'Bee', 1029, 46, 86, hp=10, max_hp=10),
             # A warp NPC: species 45, server-assigned 'w<digits>' name.
             110001485: _FakeBeing(110001485, 'w110001485', 45, 50, 90),
-            # Another warp variant: only the name marks it (species 0).
-            110001486: _FakeBeing(110001486, 'w110001486', 0, 51, 90),
+            110001486: _FakeBeing(110001486, '', 45, 51, 90),
         }
         self.floor_items = {
             1: _FakeFloorItem(1, 535, 1, 50, 80),
@@ -158,7 +157,7 @@ def _fake_item_name(name_id):
 
 class BuildSnapshotTest(unittest.TestCase):
 
-    def test_wire_warp_name_is_not_a_character(self):
+    def test_wire_warp_name_does_not_override_species(self):
         client = _FakeClient()
         warp_id = 110001675
         client.beings = {
@@ -167,7 +166,7 @@ class BuildSnapshotTest(unittest.TestCase):
         }
         entries = {b['id']: (b['kind'], b['name'])
                    for b in build_snapshot(client, _fake_item_name)['beings']}
-        self.assertEqual(entries, {warp_id: ('warp', 'Warp'), 12345: ('player', 'w12345')})
+        self.assertEqual(entries, {warp_id: ('npc', f'w\x06{warp_id}'), 12345: ('player', 'w12345')})
 
     def test_full_snapshot_shape(self):
         client = _FakeClient()

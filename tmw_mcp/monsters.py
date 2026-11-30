@@ -12,6 +12,7 @@ import xml.etree.ElementTree as ET
 from .resources import default_manager
 
 log = logging.getLogger(__name__)
+WARP_CLASS = 45  # tmwAthena sends npc_class in the being packet's species field.
 
 _name_cache: dict[int, str] = {}
 _loaded = False
@@ -72,13 +73,7 @@ def monster_name(species_id: int) -> str:
 
 
 def is_warp_being(b) -> bool:
-    """Recognize tmwAthena WARP_CLASS even before the name response arrives."""
-    if getattr(b, 'species', 0) == 45:
-        return True
-    bid = getattr(b, 'block_id', 0)
-    # npc_parse_warp names the entity w + byte 6 + its own block ID.
-    # Some clients strip the control byte. Don't match player lookalikes.
-    return bid >= 110000000 and getattr(b, 'name', '') in (f'w\x06{bid}', f'w{bid}')
+    return getattr(b, 'species', None) == WARP_CLASS
 
 
 def being_display_name(b) -> str:

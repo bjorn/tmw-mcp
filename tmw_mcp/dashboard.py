@@ -193,7 +193,7 @@ def _being_kind(b) -> str:
 
     The TMW protocol does not have a clean type flag for beings, so we
     infer:
-      * looks like a warp (species 45 or 'w<digits>' name) -> warp
+      * server warp class (species 45) identifies a warp
       * species >= 1002 -> monster (matches monster_name() in game.py)
       * has HP or a level reported -> player
       * otherwise -> NPC
