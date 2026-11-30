@@ -13,6 +13,7 @@ import xml.etree.ElementTree as ET
 from collections import deque
 from dataclasses import dataclass
 
+from .monsters import is_warp_being
 from .resources import default_manager
 
 
@@ -64,7 +65,7 @@ class CollisionMap:
                       beings: dict = None, items: dict = None) -> str:
         """Render a text view of the map around position (px, py).
 
-        Legend: . = walkable, # = wall, @ = player, ? = being, $ = item
+        Legend: . = walkable, # = wall, @ = player, W = warp, $ = item
         """
         lines = []
         for y in range(py - radius, py + radius + 1):
@@ -76,7 +77,9 @@ class CollisionMap:
                     # Find the being at this position
                     for b in beings.values():
                         if b.x == x and b.y == y:
-                            if b.max_hp > 0 and b.name:
+                            if is_warp_being(b):
+                                row.append('W')
+                            elif b.max_hp > 0 and b.name:
                                 row.append('M')  # Monster with name
                             elif b.max_hp > 0:
                                 row.append('m')  # Monster unnamed

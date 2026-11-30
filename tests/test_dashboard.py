@@ -158,6 +158,17 @@ def _fake_item_name(name_id):
 
 class BuildSnapshotTest(unittest.TestCase):
 
+    def test_wire_warp_name_is_not_a_character(self):
+        client = _FakeClient()
+        warp_id = 110001675
+        client.beings = {
+            warp_id: _FakeBeing(warp_id, f'w\x06{warp_id}', 0, 157, 30),
+            12345: _FakeBeing(12345, 'w12345', 0, 157, 31, level=10),
+        }
+        entries = {b['id']: (b['kind'], b['name'])
+                   for b in build_snapshot(client, _fake_item_name)['beings']}
+        self.assertEqual(entries, {warp_id: ('warp', 'Warp'), 12345: ('player', 'w12345')})
+
     def test_full_snapshot_shape(self):
         client = _FakeClient()
         snap = build_snapshot(client, _fake_item_name)

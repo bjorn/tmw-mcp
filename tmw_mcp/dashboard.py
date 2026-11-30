@@ -22,12 +22,13 @@ import json
 import logging
 import os
 import queue
-import re
 import threading
 import time
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Callable
+
+from .monsters import is_warp_being
 
 log = logging.getLogger(__name__)
 
@@ -164,22 +165,6 @@ class StateBroadcaster:
 # ---------------------------------------------------------------------------
 
 
-# Warp NPCs in TMW share two telltales: the server-side species id 45,
-# and a server-assigned name that looks like ``w110001485`` (a 'w'
-# followed by a numeric block id). Either match classifies the being
-# as a warp so the renderer can draw it as a tile decoration instead
-# of a labeled NPC dot.
-_WARP_NAME_RE = re.compile(r'^w\d+$')
-
-
-def _is_warp_being(b) -> bool:
-    """Return True if ``b`` looks like a server-side warp NPC."""
-    if getattr(b, 'species', 0) == 45:
-        return True
-    name = getattr(b, 'name', '') or ''
-    return bool(_WARP_NAME_RE.match(name))
-
-
 def _kind_from_prefix(text: str) -> str:
     """Best-effort chat kind classification from a preformatted line.
 
@@ -216,7 +201,7 @@ def _being_kind(b) -> str:
     The level fallback catches remote players where the server has not
     yet pushed our copy of their max_hp.
     """
-    if _is_warp_being(b):
+    if is_warp_being(b):
         return 'warp'
     if getattr(b, 'species', 0) >= 1002:
         return 'monster'
@@ -300,7 +285,7 @@ def build_snapshot(client, item_name: Callable[[int], str] | None = None) -> dic
         entry = {
             'id': bid,
             'kind': kind,
-            'name': _being_name(b),
+            'name': 'Warp' if kind == 'warp' else _being_name(b),
             'x': getattr(b, 'x', 0),
             'y': getattr(b, 'y', 0),
             'direction': getattr(b, 'direction', 0),

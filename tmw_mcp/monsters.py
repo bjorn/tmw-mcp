@@ -71,6 +71,16 @@ def monster_name(species_id: int) -> str:
     return _name_cache.get(species_id, f'species:{species_id}')
 
 
+def is_warp_being(b) -> bool:
+    """Recognize tmwAthena WARP_CLASS even before the name response arrives."""
+    if getattr(b, 'species', 0) == 45:
+        return True
+    bid = getattr(b, 'block_id', 0)
+    # npc_parse_warp names the entity w + byte 6 + its own block ID.
+    # Some clients strip the control byte. Don't match player lookalikes.
+    return bid >= 110000000 and getattr(b, 'name', '') in (f'w\x06{bid}', f'w{bid}')
+
+
 def being_display_name(b) -> str:
     """Resolve a being's display name, falling back to the species table.
 
@@ -79,6 +89,8 @@ def being_display_name(b) -> str:
     self-heals to its real name as soon as the table loads. ``b.name`` is
     only ever set from an authoritative server name response (0x0095).
     """
+    if is_warp_being(b):
+        return 'Warp'
     if b.name:
         return b.name
     if b.species >= 1002:
