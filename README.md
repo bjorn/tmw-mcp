@@ -143,6 +143,14 @@ If you'd rather not have a `credentials.json` on disk at all, pass `TMW_USERNAME
 
 Precedence: explicit CLI flags > env vars > `credentials.json` > built-in defaults. `TMW_CREDENTIALS_FILE`, if set, picks which `credentials.json` gets read; per-field env vars (`TMW_USERNAME` etc.) still override whatever's in the file.
 
+## Item storage
+
+Click a nearby Storage chest with `npc`, then use `storage` to list
+its contents. `deposit` takes an inventory slot and `withdraw` takes a
+storage slot. Pass `index` and `amount` to either command. Check the
+updated lists before repeating a request. Always use `close_storage`
+when finished, even if a transfer failed, to resume walking.
+
 ## Browser dashboard
 
 Set `TMW_DASHBOARD_PORT=8765` (or pass `--dashboard-port 8765` to any CLI entry) and open `http://127.0.0.1:8765/`. The dashboard shows a live tile map (collision grid, beings, floor items, walk path, hunt zone, aggro discs), HP/SP/EXP bars, hunt status, NPC dialog state, inventory, and a chat tail. Localhost-only, no auth, no extra dependencies (stdlib HTTP + SSE + vanilla JS).

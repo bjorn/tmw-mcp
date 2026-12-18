@@ -188,6 +188,11 @@ def build_walk(x: int, y: int, direction: int = 0) -> bytes:
     return pkt
 
 
+def build_storage_transfer(index: int, amount: int, *, withdraw: bool) -> bytes:
+    # Preserve wire indices: inventory starts at 2, storage at 1.
+    return struct.pack('<HHI', 0x00f5 if withdraw else 0x00f3, index, amount)
+
+
 def build_close_storage() -> bytes:
     """0x00f7: Close the storage (Kafra) window. Clears sd->state.storage_open
     server-side; without this, walks/item-use are silently dropped while it's set."""
@@ -675,6 +680,30 @@ class InventoryItem:
 class InventoryList:
     """0x01ee"""
     items: list = field(default_factory=list)
+
+@dataclass
+class StorageList:
+    items: list = field(default_factory=list)
+
+@dataclass
+class StorageStatus:
+    used: int
+    capacity: int
+
+@dataclass
+class StorageAdd:
+    index: int
+    amount: int
+    name_id: int
+
+@dataclass
+class StorageRemove:
+    index: int
+    amount: int
+
+@dataclass
+class StorageClose:
+    pass
 
 @dataclass
 class ShopItem:
@@ -1380,11 +1409,20 @@ def parse_packet(packet_id: int, data: bytes):
             damage=struct.unpack_from('<I', data, 24)[0],
         )
 
-    elif packet_id == 0x00a4:
+    elif packet_id == 0x00f2:
+        return StorageStatus(*struct.unpack_from('<HH', data, 2))
+    elif packet_id == 0x00f4:
+        return StorageAdd(*struct.unpack_from('<HIH', data, 2))
+    elif packet_id == 0x00f6:
+        return StorageRemove(*struct.unpack_from('<HI', data, 2))
+    elif packet_id == 0x00f8:
+        return StorageClose()
+
+    elif packet_id in (0x00a4, 0x00a6):
         # Equipment list: head=4, repeat_size=20
         # Per item: index(2) name_id(2) type(1) identified(1) equip_point(2) equipped(2) broken(1) refine(1) card0-3(8)
         length = struct.unpack_from('<H', data, 2)[0]
-        result = InventoryList()
+        result = StorageList() if packet_id == 0x00a6 else InventoryList()
         n_items = (length - 4) // 20
         for i in range(n_items):
             off = 4 + i * 20
@@ -1399,12 +1437,12 @@ def parse_packet(packet_id: int, data: bytes):
             result.items.append(item)
         return result
 
-    elif packet_id == 0x01ee:
+    elif packet_id in (0x01ee, 0x01f0):
         # Inventory list: head=4, repeat_size=18
         # repeat: ioff2(u16) + name_id(u16) + item_type(u8) + identify(u8)
         #         + amount(u16) + epos(u16) + card0-3(u16x4)
         length = struct.unpack_from('<H', data, 2)[0]
-        result = InventoryList()
+        result = StorageList() if packet_id == 0x01f0 else InventoryList()
         n_items = (length - 4) // 18
         for i in range(n_items):
             off = 4 + i * 18

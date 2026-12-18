@@ -28,6 +28,7 @@ from .packets import (
     build_ping,
     build_walk,
     build_close_storage,
+    build_storage_transfer,
     build_player_action,
     build_emote,
     build_chat,
@@ -72,6 +73,11 @@ from .packets import (
     InventoryRemove,
     InventoryList,
     InventoryItem,
+    StorageList,
+    StorageStatus,
+    StorageAdd,
+    StorageRemove,
+    StorageClose,
     EquipResult,
     StatUpdate1,
     StatUpdate5,
@@ -277,6 +283,8 @@ class GameClient:
         self.beings: dict[int, Being] = {}
         self.floor_items: dict[int, FloorItem] = {}
         self.inventory: dict[int, InventoryItem] = {}  # index -> item
+        self.storage: dict[int, InventoryItem] = {}
+        self.storage_status: StorageStatus | None = None
         self.update_host: str = ''
         self.characters: list[CharInfo] = []
 
@@ -736,6 +744,7 @@ class GameClient:
             return ('name', pkt)
 
         elif isinstance(pkt, ChangeMap):
+            self._reset_storage()
             self.player.map_name = pkt.map_name
             self.player.x = pkt.x
             self.player.y = pkt.y
@@ -747,6 +756,7 @@ class GameClient:
             return ('map_change', pkt)
 
         elif isinstance(pkt, ChangeMapServer):
+            self._reset_storage()
             # Need to reconnect to a different map server
             self.player.map_name = pkt.map_name
             self.player.x = pkt.x
@@ -790,6 +800,38 @@ class GameClient:
         elif isinstance(pkt, ItemRemove):
             self.floor_items.pop(pkt.block_id, None)
             return ('item_remove', pkt)
+
+        elif isinstance(pkt, StorageList):
+            # Empty categories are omitted; status follows both lists.
+            self.storage.update((item.index, item) for item in pkt.items)
+            return ('storage_list', pkt)
+
+        elif isinstance(pkt, StorageStatus):
+            opening = self.storage_status is None
+            self.storage_status = pkt
+            return ('storage_open' if opening else 'storage_status', pkt)
+
+        elif isinstance(pkt, StorageAdd):
+            item = self.storage.get(pkt.index)
+            if item and item.name_id == pkt.name_id:
+                item.amount += pkt.amount
+            else:
+                self.storage[pkt.index] = InventoryItem(
+                    index=pkt.index, name_id=pkt.name_id, amount=pkt.amount)
+            return ('storage_add', pkt)
+
+        elif isinstance(pkt, StorageRemove):
+            item = self.storage.get(pkt.index)
+            if item:
+                item.amount -= pkt.amount
+                if item.amount <= 0:
+                    del self.storage[pkt.index]
+            return ('storage_remove', pkt)
+
+        elif isinstance(pkt, StorageClose):
+            self._reset_storage()
+            self._reset_npc_dialog()
+            return ('storage_close', pkt)
 
         elif isinstance(pkt, InventoryList):
             for item in pkt.items:
@@ -1296,6 +1338,23 @@ class GameClient:
         self.npc_dialog_open = True
         self.map_conn.send_packet(build_npc_click(npc_id))
 
+    def _reset_storage(self):
+        self.storage.clear()
+        self.storage_status = None
+
+    def transfer_storage(self, index: int, amount: int, *, withdraw: bool):
+        if self.storage_status is None:
+            raise ValueError('Storage is not open')
+        source = self.storage if withdraw else self.inventory
+        if type(index) is not int or index not in source:
+            raise ValueError('Invalid source slot')
+        item = source[index]
+        if not withdraw and item.equipped:
+            raise ValueError('Unequip the item before storing it')
+        if type(amount) is not int or not 1 <= amount <= min(item.amount, 30000):
+            raise ValueError('Invalid or unavailable quantity')
+        self.map_conn.send_packet(build_storage_transfer(index, amount, withdraw=withdraw))
+
     def close_storage(self):
         """Close the server-side storage (Kafra) window. Must be called after clicking a
         storage NPC, otherwise the server silently blocks walks and item use."""
@@ -1407,6 +1466,7 @@ class GameClient:
 
     def disconnect(self):
         """Close all connections."""
+        self._reset_storage()
         for conn in (self.map_conn, self.char_conn, self.login_conn):
             if conn:
                 conn.close()

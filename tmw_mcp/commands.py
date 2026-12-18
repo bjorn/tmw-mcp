@@ -251,6 +251,23 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
         client.npc_dialog.clear()
         return f'NPC: close #{npc_id}'
 
+    elif cmd == 'storage':
+        status = client.storage_status
+        if status is None:
+            return 'Storage is closed. Click a storage chest first.'
+        lines = [f'Storage: {status.used}/{status.capacity} slots']
+        for index, item in sorted(client.storage.items()):
+            lines.append(f'  [slot {index}; item ID {item.name_id}] '
+                         f'{item_name(item.name_id)} x{item.amount}')
+        return '\n'.join(lines)
+
+    elif cmd == 'deposit' or cmd == 'withdraw':
+        try:
+            client.transfer_storage(kw.get('index'), kw.get('amount'), withdraw=cmd == 'withdraw')
+        except ValueError as exc:
+            return f'Error: {exc}'
+        return f'Requested {cmd} of {kw["amount"]} from slot {kw["index"]}; verify before repeating.'
+
     elif cmd == 'close_storage':
         client.close_storage()
         return 'Sent CMSG_CLOSE_STORAGE'
@@ -578,6 +595,13 @@ TOOL_SPECS: list[dict] = [
           'after clicking a storage NPC that never sent a dialog packet).',
           {'npc_id': _int('NPC ID, 0 = current', default=0)},
           command='close'),
+    _spec('storage', 'List open storage. Click a storage chest first; close_storage when done.'),
+    _spec('deposit', 'Move unequipped inventory items into open storage.',
+          {'index': _int('Inventory slot'), 'amount': _int('Positive quantity')},
+          ['index', 'amount']),
+    _spec('withdraw', 'Take items from open storage into inventory.',
+          {'index': _int('Storage slot'), 'amount': _int('Positive quantity')},
+          ['index', 'amount']),
     _spec('close_storage', 'Send CMSG_CLOSE_STORAGE (0x00f7) to the '
           'server. Required after clicking a storage NPC; without it, '
           'the server leaves sd->state.storage_open set and silently '
