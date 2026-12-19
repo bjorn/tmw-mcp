@@ -756,8 +756,9 @@ class NpcNext:
 
 @dataclass
 class NpcClose:
-    """0x00b6"""
+    """Close button (0x00b6) or close an existing dialog (0x0212)."""
     npc_id: int = 0
+    existing_only: bool = False
 
 @dataclass
 class NpcChoice:
@@ -1218,6 +1219,11 @@ def parse_packet(packet_id: int, data: bytes):
 
     elif packet_id == 0x00b5:
         return NpcNext(npc_id=struct.unpack_from('<I', data, 2)[0])
+
+    elif packet_id == 0x0212 and struct.unpack_from('<H', data, 6)[0] == 5:
+        # Without a new message, close2 uses NPC_CLOSE_DIALOG instead
+        # of showing a Close button. Both need the same acknowledgement.
+        return NpcClose(npc_id=struct.unpack_from('<I', data, 2)[0], existing_only=True)
 
     elif packet_id == 0x00b6:
         return NpcClose(npc_id=struct.unpack_from('<I', data, 2)[0])

@@ -23,6 +23,7 @@ import sys
 import time
 
 from .game import GameClient
+from .items import item_name
 from .paths import (
     bot_log_path,
     bot_state_path,
@@ -90,12 +91,10 @@ def write_state(client: GameClient):
     lines.append('inventory:')
     for idx in sorted(client.inventory.keys()):
         item = client.inventory[idx]
-        from .items import item_name
         lines.append(f'  [{idx}] {item_name(item.name_id)} x{item.amount}')
     lines.append('')
     lines.append('floor_items:')
     for item in client.nearby_items(radius=15):
-        from .items import item_name
         lines.append(f'  [{item.block_id}] {item_name(item.name_id)} x{item.amount} at ({item.x},{item.y})')
     lines.append('')
     lines.append('npc_dialog:')
@@ -346,6 +345,15 @@ def format_event(client: GameClient, etype: str, data) -> str | None:
         return f'[Whisper from {data.sender}] {data.message}'
     elif etype == 'gm_chat':
         return f'[GM] {data.message}'
+    elif etype == 'storage_open':
+        return (f'[Storage] Open ({data.used}/{data.capacity} slots). '
+                'Use storage, deposit, withdraw, then close_storage.')
+    elif etype == 'storage_add':
+        return f'[Storage] Added {data.amount} x {item_name(data.name_id)} to slot {data.index}.'
+    elif etype == 'storage_remove':
+        return f'[Storage] Removed {data.amount} from slot {data.index}.'
+    elif etype == 'storage_close':
+        return '[Storage] Closed. Check for further NPC dialogue.'
     elif etype == 'npc_message':
         return f'[NPC] {data.message}'
     elif etype == 'npc_next':
@@ -366,7 +374,6 @@ def format_event(client: GameClient, etype: str, data) -> str | None:
     elif etype == 'trade_item_add':
         if data.name_id == 0:
             return f'[Trade] Other party added {data.amount} GP'
-        from .items import item_name
         return f'[Trade] Other party added {data.amount}x {item_name(data.name_id)}'
     elif etype == 'trade_ok':
         who = 'you' if data.who == 0 else 'other party'
@@ -378,7 +385,6 @@ def format_event(client: GameClient, etype: str, data) -> str | None:
     elif etype == 'shop_choice':
         return f'[Shop NPC #{data.npc_id} - use tmw_shop_buy or tmw_shop_sell]'
     elif etype == 'shop_buy_list':
-        from .items import item_name
         lines = ['[Shop Buy List]']
         for item in data.items:
             lines.append(f'  {item_name(item.name_id)} (#{item.name_id}) - {item.price} GP')
@@ -411,6 +417,7 @@ WAKEUP_EVENTS = {
     'chat', 'whisper', 'gm_chat', 'party_chat',
     'npc_message', 'npc_next', 'npc_close', 'npc_choice',
     'npc_str_input_request', 'npc_int_input_request',
+    'storage_open', 'storage_add', 'storage_remove', 'storage_close',
     'trade_request', 'trade_response', 'trade_item_add',
     'trade_ok', 'trade_cancel', 'trade_complete',
     'shop_choice', 'shop_buy_list', 'shop_sell_list',

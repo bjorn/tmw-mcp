@@ -145,11 +145,12 @@ Precedence: explicit CLI flags > env vars > `credentials.json` > built-in defaul
 
 ## Item storage
 
-Click a nearby Storage chest with `npc`, then use `storage` to list
+Click a chest or open item storage through a banker's dialog, then use `storage` to list
 its contents. `deposit` takes an inventory slot and `withdraw` takes a
 storage slot. Pass `index` and `amount` to either command. Check the
 updated lists before repeating a request. Always use `close_storage`
-when finished, even if a transfer failed, to resume walking.
+when finished, even if a transfer failed. A banker may resume the dialog
+after storage closes. Finish that dialog before walking away.
 
 ## Browser dashboard
 

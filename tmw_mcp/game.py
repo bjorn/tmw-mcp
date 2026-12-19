@@ -830,7 +830,10 @@ class GameClient:
 
         elif isinstance(pkt, StorageClose):
             self._reset_storage()
-            self._reset_npc_dialog()
+            # A chest has no dialog. A script with a dialog can resume
+            # immediately after openstorage, even in the same packet batch.
+            if not self.npc_dialog and not self.npc_choices:
+                self._reset_npc_dialog()
             return ('storage_close', pkt)
 
         elif isinstance(pkt, InventoryList):
@@ -906,6 +909,8 @@ class GameClient:
             return ('npc_next', pkt)
 
         elif isinstance(pkt, NpcClose):
+            if pkt.existing_only and (not self.npc_dialog_open or self.npc_id != pkt.npc_id):
+                return None
             self.npc_id = pkt.npc_id
             self.npc_waiting_close = True
             return ('npc_close', pkt)

@@ -243,18 +243,13 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
         from .packets import build_npc_close
         npc_id = kw.get('npc_id') or client.npc_id
         client.map_conn.send_packet(build_npc_close(npc_id))
-        client.npc_dialog_open = False
-        client.npc_waiting_close = False
-        client.npc_waiting_next = False
-        client.npc_waiting_choice = False
-        client.npc_waiting_input = ''
-        client.npc_dialog.clear()
+        client._reset_npc_dialog()
         return f'NPC: close #{npc_id}'
 
     elif cmd == 'storage':
         status = client.storage_status
         if status is None:
-            return 'Storage is closed. Click a storage chest first.'
+            return 'Storage is closed. Use a chest or ask a banker to open item storage.'
         lines = [f'Storage: {status.used}/{status.capacity} slots']
         for index, item in sorted(client.storage.items()):
             lines.append(f'  [slot {index}; item ID {item.name_id}] '
@@ -595,7 +590,7 @@ TOOL_SPECS: list[dict] = [
           'after clicking a storage NPC that never sent a dialog packet).',
           {'npc_id': _int('NPC ID, 0 = current', default=0)},
           command='close'),
-    _spec('storage', 'List open storage. Click a storage chest first; close_storage when done.'),
+    _spec('storage', 'List storage opened by a chest or NPC dialog. Use close_storage when done.'),
     _spec('deposit', 'Move unequipped inventory items into open storage.',
           {'index': _int('Inventory slot'), 'amount': _int('Positive quantity')},
           ['index', 'amount']),
