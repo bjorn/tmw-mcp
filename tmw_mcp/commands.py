@@ -13,6 +13,7 @@ leave the default, which just logs.
 """
 
 import logging
+from collections import Counter
 
 from .bot import is_safe_message
 from .game import GameClient
@@ -86,6 +87,15 @@ def format_game_state(client: GameClient) -> str:
 def format_inventory(client: GameClient) -> str:
     """Format the inventory as a string."""
     lines = [f'Carried weight: {load_text(client.player.weight, client.player.max_weight)}']
+    slots, unequipped = Counter(), Counter()
+    for item in client.inventory.values():
+        slots[item.name_id] += 1
+        if not item.equipped:
+            unequipped[item.name_id] += item.amount
+    for item_id, count in sorted(slots.items()):
+        if count > 1:
+            lines.append(f'{item_name(item_id)} (item ID {item_id}) across {count} slots, '
+                         f'{unequipped[item_id]} unequipped{sale_warning(item_id)}')
     for idx in sorted(client.inventory.keys()):
         item = client.inventory[idx]
         equipped = ' [EQUIPPED]' if item.equipped else ''

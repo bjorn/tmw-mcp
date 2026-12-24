@@ -54,6 +54,16 @@ class FloorItemTest(unittest.TestCase):
         packet = parse_packet(0x00c7, struct.pack('<HHHII', 0x00c7, 14, 27, 50, 55))
         self.assertEqual(packet.items, [{'index': 27, 'price': 55}])
 
+    def test_inventory_totals_count_unequipped_copies_by_type(self):
+        c = GameClient()
+        for idx in range(30, 59):
+            c.inventory[idx] = InventoryItem(idx, 610, amount=1, equipped=int(idx == 31))
+        c.inventory[60] = InventoryItem(60, 611, amount=2)
+        with patch('tmw_mcp.commands.item_name', return_value='Jeans Shorts'):
+            text = format_inventory(c)
+        self.assertIn('Jeans Shorts (item ID 610) across 29 slots, 28 unequipped', text)
+        self.assertIn('[slot 31; item ID 610] Jeans Shorts x1 [EQUIPPED]', text)
+
     def test_weight_preview_and_whole_stack_pickup(self):
         c = GameClient()
         c.player.weight, c.player.max_weight = 16842, 23400
