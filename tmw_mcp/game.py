@@ -13,6 +13,7 @@ import logging
 import struct
 import threading
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .net import Connection
@@ -212,6 +213,7 @@ class FloorItem:
     amount: int = 0
     x: int = 0
     y: int = 0
+    pickup_after: float = field(default=0.0, repr=False, compare=False)
 
 
 @dataclass
@@ -322,9 +324,10 @@ class GameClient:
         self._walk_dest: tuple[int, int] | None = None
         self._walk_response_received: bool = True
 
-        # Pickup queue — processed one at a time
-        self._pickup_queue: list[tuple] = []
-        self._pickup_active: bool = False
+        # Keep the original drop while walking. The server reuses block IDs.
+        self._pickup_queue: dict[int, tuple[FloorItem, Callable[[int], None] | None]] = {}
+        self._pickup_active = False
+        self._next_pickup_at = 0.0
 
         # Behavior state (used by run_auto_behaviors)
         self._auto_attack_target: int = 0
@@ -666,6 +669,8 @@ class GameClient:
 
         elif isinstance(pkt, BeingRemove):
             self.beings.pop(pkt.block_id, None)
+            if pkt.block_id == self.account_id and pkt.reason == 1:
+                self.cancel_pickups()
             return ('being_remove', pkt)
 
         elif isinstance(pkt, WalkResponse):
@@ -1116,8 +1121,11 @@ class GameClient:
 
     def walk_path(self, x: int, y: int, callback=None, *, avoid_warps=False):
         """Walk to (x,y) using A* pathfinding. Calls callback(success, x, y) on completion."""
-        from .maps import load_collision
         self._cancel_path()
+        self._start_path(x, y, callback, avoid_warps=avoid_warps)
+
+    def _start_path(self, x, y, callback, *, avoid_warps=False):
+        from .maps import load_collision
         self._path_goal = (x, y)
         self._path_callback = callback
 
@@ -1184,6 +1192,8 @@ class GameClient:
     def _advance_path(self):
         """Called from game loop to send next path segment when current walk completes."""
         if self._path_goal is None:
+            if self._pickup_queue and not self.npc_dialog_open and not self.storage_status:
+                self._process_next_pickup()
             return
         if not self._walk_response_received:
             # Watchdog: if the server never acknowledged, the walk was dropped
@@ -1222,14 +1232,14 @@ class GameClient:
 
     def _cancel_path(self):
         """Cancel any in-progress path walk and clear walk state."""
+        self._pickup_queue.clear()
+        self._pickup_active = False
         self._walk_dest = None
         self._walk_arrival = 0.0
         if self._path_goal is not None:
             self._path_queue.clear()
             self._path_goal = None
             self._path_callback = None
-            # Don't clear pickup queue — let it retry on next process cycle
-            self._pickup_active = False
 
     def attack(self, target_id: int, continuous: bool = False):
         """Attack a target."""
@@ -1251,59 +1261,68 @@ class GameClient:
         """
         self.map_conn.send_packet(build_emote(emote_id))
 
+    # tmwAthena limits TakeItem to one packet per 400 ms. Leave some
+    # margin for network jitter and never catch up by sending a burst.
+    _PICKUP_INTERVAL = 0.5
+    _PICKUP_RETRY = 5.0
+
     def pickup(self, item_id: int):
         """Pick up an item."""
         self.map_conn.send_packet(build_item_pickup(item_id))
+        self._next_pickup_at = time.monotonic() + self._PICKUP_INTERVAL
+
+    def cancel_pickups(self):
+        """Stop collecting drops without interrupting an unrelated walk."""
+        if self._pickup_active:
+            self._cancel_path()
+        else:
+            self._pickup_queue.clear()
 
     def queue_pickup(self, item_id: int, callback=None):
-        """Queue an item for pickup — walks to it and picks it up.
-        Multiple calls are processed sequentially. Calls callback(item_id) when done."""
-        item = None
-        for it in self.floor_items.values():
-            if it.block_id == item_id:
-                item = it
-                break
+        """Queue one visible drop. callback(item_id) signals an attempt, not a receipt."""
+        item = self.floor_items.get(item_id)
         if item is None:
             if callback:
                 callback(item_id)
             return
-        # Avoid duplicates in queue
-        if any(t[0] == item_id for t in self._pickup_queue):
-            return
-        self._pickup_queue.append((item_id, item.x, item.y, callback))
-        if not self._pickup_active:
-            self._process_next_pickup()
+        self._pickup_queue.setdefault(item_id, (item, callback))
 
     def _process_next_pickup(self):
         """Walk to and pick up the nearest item in the queue."""
-        if not self._pickup_queue:
-            self._pickup_active = False
+        if time.monotonic() < self._next_pickup_at:
             return
-        self._pickup_active = True
-        # Pick nearest item from queue
+        for iid, entry in list(self._pickup_queue.items()):
+            item, callback = entry
+            # A previous callback may have cancelled or replaced this request.
+            if self._pickup_queue.get(iid) is entry and self.floor_items.get(iid) is not item:
+                del self._pickup_queue[iid]
+                if callback:
+                    callback(iid)
+        if not self._pickup_queue:
+            return
+        self._snap_walk_position()
         px, py = self.player.x, self.player.y
-        self._pickup_queue.sort(key=lambda t: abs(t[1] - px) + abs(t[2] - py))
-        item_id, ix, iy, cb = self._pickup_queue.pop(0)
-        px, py = self.player.x, self.player.y
-        dx, dy = abs(ix - px), abs(iy - py)
-        log = logging.getLogger('pickup')
-        log.info('Processing pickup #%d at (%d,%d), player at (%d,%d), dist=(%d,%d)',
-                 item_id, ix, iy, px, py, dx, dy)
-        if dx > 1 or dy > 1:
-            def on_arrive(success, x, y, iid=item_id, icb=cb):
-                log.info('Walk to item #%d: success=%s, now at (%d,%d)', iid, success, x, y)
-                if success:
-                    self.pickup(iid)
-                if icb:
-                    icb(iid)
-                self._process_next_pickup()
-            self.walk_path(ix, iy, callback=on_arrive)
+        item, callback = min(self._pickup_queue.values(),
+                             key=lambda pair: abs(pair[0].x - px) + abs(pair[0].y - py))
+        iid = item.block_id
+
+        def finish(success, x, y):
+            self._pickup_active = False
+            del self._pickup_queue[iid]
+            item.pickup_after = time.monotonic() + self._PICKUP_RETRY
+            if (success and self.floor_items.get(iid) is item
+                    and abs(item.x - self.player.x) <= 1 and abs(item.y - self.player.y) <= 1
+                    and not self.npc_dialog_open and not self.storage_status):
+                log.info('Requesting pickup #%d at (%d,%d)', iid, item.x, item.y)
+                self.pickup(iid)
+            if callback:
+                callback(iid)
+
+        if abs(item.x - px) > 1 or abs(item.y - py) > 1:
+            self._pickup_active = True
+            self._start_path(item.x, item.y, finish)
         else:
-            log.info('Adjacent pickup #%d', item_id)
-            self.pickup(item_id)
-            if cb:
-                cb(item_id)
-            self._process_next_pickup()
+            finish(True, px, py)
 
     def shop_buy(self, npc_id: int):
         """Request buy list from shop NPC."""
@@ -1338,6 +1357,7 @@ class GameClient:
 
     def click_npc(self, npc_id: int):
         """Click on an NPC."""
+        self.cancel_pickups()
         self._reset_npc_dialog()
         self.npc_id = npc_id
         self.npc_dialog_open = True
@@ -1471,6 +1491,7 @@ class GameClient:
 
     def disconnect(self):
         """Close all connections."""
+        self._cancel_path()
         self._reset_storage()
         for conn in (self.map_conn, self.char_conn, self.login_conn):
             if conn:

@@ -201,6 +201,7 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
         return f'Attacking #{target_id} (continuous)'
 
     elif cmd == 'stopattack':
+        client.cancel_pickups()
         client._auto_attack_target = 0
         client._hunt_type = ''
         client._hunt_home = None
@@ -214,6 +215,7 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
             return f'Hunting: {name} (home: {client.player.x},{client.player.y})'
         else:
             client._hunt_home = None
+            client.cancel_pickups()
             return 'Stopped hunting'
 
     elif cmd == 'pickup':

@@ -196,6 +196,7 @@ def execute_command(client: GameClient, cmd: str):
         write_log(f'Attacking #{target_id} (continuous)')
 
     elif action == 'stopattack':
+        client.cancel_pickups()
         client._auto_attack_target = 0
         client._hunt_type = ''
         write_log('Stopped auto-attack and hunting')
@@ -207,11 +208,12 @@ def execute_command(client: GameClient, cmd: str):
             write_log(f'Hunting mode: {client._hunt_type}')
         else:
             client._hunt_type = ''
+            client.cancel_pickups()
             write_log('Stopped hunting')
 
     elif action == 'pickup':
         item_id = int(args)
-        client.pickup(item_id)
+        client.queue_pickup(item_id)
         write_log(f'Picking up #{item_id}')
 
     elif action == 'equip':
@@ -611,6 +613,14 @@ def _tick_follow(client: GameClient, tick_count: int) -> None:
     # Stay in the current waiting/warping state.
 
 
+def _queue_nearby_pickups(client: GameClient) -> bool:
+    now = time.monotonic()
+    for item in client.nearby_items(radius=5):
+        if now >= item.pickup_after:
+            client.queue_pickup(item.block_id)
+    return bool(client._pickup_queue)
+
+
 def run_auto_behaviors(client: GameClient, tick_count: int):
     """Run automated behaviors: auto-attack, hunt, follow, board."""
     # Yield to pickup queue — don't walk/attack while picking up items
@@ -643,11 +653,8 @@ def run_auto_behaviors(client: GameClient, tick_count: int):
         else:
             client._auto_attack_target = 0
             write_log(f'[Auto-attack target #{auto_target} gone]')
-            # Auto-pickup nearby items after kill (queue all in radius;
-            # the pickup queue dedupes and processes sequentially).
             if client._hunt_type:
-                for item in client.nearby_items(radius=5):
-                    client.queue_pickup(item.block_id)
+                _queue_nearby_pickups(client)
 
     # Hunt mode: find nearest monster of target type(s) and attack it
     hunt_type = client._hunt_type
@@ -685,12 +692,7 @@ def run_auto_behaviors(client: GameClient, tick_count: int):
             dest_y = best.y - sy * (attack_range - 1)
             client.walk_to(dest_x, dest_y)
         else:
-            # Pick up nearby items first (queue all in radius)
-            picked = False
-            if client.floor_items:
-                for item in client.nearby_items(radius=5):
-                    client.queue_pickup(item.block_id)
-                    picked = True
+            picked = _queue_nearby_pickups(client)
             # Roam to find more monsters (every ~3 seconds = tick_count % 12)
             # Roam relative to HOME position, not current position
             # Avoid warp tiles to prevent accidentally leaving the map
@@ -806,6 +808,7 @@ def main():
 
             # Automated behaviors
             run_auto_behaviors(client, tick_count)
+            client._advance_path()
 
             # Send keepalive
             client.send_ping()

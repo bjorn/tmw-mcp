@@ -150,6 +150,7 @@ def run_interactive(client: GameClient):
 
         # Automated behaviors (hunt, follow, auto-attack)
         run_auto_behaviors(client, tick_count)
+        client._advance_path()
         tick_count += 1
 
         # Send keepalive
@@ -252,6 +253,7 @@ def run_interactive(client: GameClient):
                     print('  Usage: attack ID')
 
             elif cmd == 'stopattack':
+                client.cancel_pickups()
                 client._auto_attack_target = 0
                 client._hunt_type = ''
                 client._hunt_home = None
@@ -263,6 +265,7 @@ def run_interactive(client: GameClient):
                     client._hunt_home = (client.player.x, client.player.y)
                     print(f'  Hunting: {client._hunt_type} (home: {client.player.x},{client.player.y})')
                 else:
+                    client.cancel_pickups()
                     client._hunt_type = ''
                     client._hunt_home = None
                     print('  Stopped hunting.')
@@ -278,7 +281,7 @@ def run_interactive(client: GameClient):
             elif cmd == 'pickup':
                 if args:
                     item_id = int(args)
-                    client.pickup(item_id)
+                    client.queue_pickup(item_id)
                 else:
                     print('  Usage: pickup ID')
 
