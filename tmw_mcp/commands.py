@@ -23,6 +23,7 @@ from .items import (
 )
 from .maps import load_collision, map_label
 from .monsters import being_display_name
+from .skills import format_skills, skill_name
 
 log = logging.getLogger(__name__)
 
@@ -47,6 +48,7 @@ def format_game_state(client: GameClient) -> str:
         f'zeny: {p.zeny}',
         f'stats: STR:{p.str_} AGI:{p.agi} VIT:{p.vit} INT:{p.int_} DEX:{p.dex} LUK:{p.luk}',
         f'status_point: {p.status_point}',
+        format_skills(client),
         f'weight: {load_text(p.weight, p.max_weight)}',
         '',
         'nearby_beings:',
@@ -112,6 +114,19 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
     """Execute a single tool command on the game thread. Returns result string."""
     if cmd == 'state':
         return format_game_state(client)
+
+    elif cmd == 'skills':
+        return format_skills(client)
+
+    elif cmd == 'skill_up':
+        if set(kw) != {'skill_id', 'level'}:
+            return 'Error: specify only the learned skill ID and next level'
+        try:
+            client.raise_skill(kw['skill_id'], kw['level'])
+        except ValueError as exc:
+            return f'Error: {exc}'
+        return (f'Requested {skill_name(kw["skill_id"])} level {kw["level"]}. '
+                'Wait for server confirmation.')
 
     elif cmd == 'inventory':
         return format_inventory(client)
@@ -518,7 +533,12 @@ _bool = _typed('boolean')
 
 TOOL_SPECS: list[dict] = [
     _spec('state', 'Get current game state: character info, map ID and title, position, '
-          'HP/SP, nearby beings, floor items.'),
+          'HP/SP, learned skills, nearby beings, floor items.'),
+    _spec('skills', 'Show unspent skill points, learned skills and next-level costs.'),
+    _spec('skill_up', 'Spend skill points to raise one learned skill by one level. '
+          'Check skills first and wait for confirmation before spending more.',
+          {'skill_id': _int('Learned skill ID'), 'level': _int('Current level plus one')},
+          ['skill_id', 'level']),
     _spec('inventory', 'List inventory items.'),
     _spec('item_lore', 'Look up an item description, type, and weight from client data.',
           {'item': _str('Exact item name or item ID as text')}, ['item']),

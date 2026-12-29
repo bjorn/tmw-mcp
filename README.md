@@ -143,6 +143,14 @@ If you'd rather not have a `credentials.json` on disk at all, pass `TMW_USERNAME
 
 Precedence: explicit CLI flags > env vars > `credentials.json` > built-in defaults. `TMW_CREDENTIALS_FILE`, if set, picks which `credentials.json` gets read; per-field env vars (`TMW_USERNAME` etc.) still override whatever's in the file.
 
+## Skill points
+
+`skills` and `state` show learned skills, their IDs and levels, and the
+unspent skill point balance. A raise costs the current skill level in
+points. Use `skill_up` with `skill_id` and the desired next `level` for a
+single increase. Check the server result before spending more. Learning
+a skill or changing focus still requires the appropriate NPC.
+
 ## Item storage
 
 Click a chest or open item storage through a banker's dialog, then use `storage` to list

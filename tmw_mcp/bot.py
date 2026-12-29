@@ -25,6 +25,7 @@ import time
 from . import maps
 from .game import GameClient
 from .items import item_name
+from .skills import format_skills, skill_name
 from .paths import (
     bot_log_path,
     bot_state_path,
@@ -79,6 +80,7 @@ def write_state(client: GameClient):
         f'zeny: {p.zeny}',
         f'stats: STR:{p.str_} AGI:{p.agi} VIT:{p.vit} INT:{p.int_} DEX:{p.dex} LUK:{p.luk}',
         f'status_point: {p.status_point}',
+        format_skills(client),
         f'weight: {p.weight}/{p.max_weight}',
         '',
         'nearby_beings:',
@@ -348,6 +350,8 @@ def format_event(client: GameClient, etype: str, data) -> str | None:
         return f'[Whisper from {data.sender}] {data.message}'
     elif etype == 'gm_chat':
         return f'[GM] {data.message}'
+    elif etype == 'skill_up':
+        return f'[Skills] {skill_name(data.skill_id)} reached level {data.level}.'
     elif etype == 'storage_open':
         return (f'[Storage] Open ({data.used}/{data.capacity} slots). '
                 'Use storage, deposit, withdraw, then close_storage.')
@@ -418,6 +422,7 @@ def format_event(client: GameClient, etype: str, data) -> str | None:
 # Events that should push a channel notification to wake Claude
 WAKEUP_EVENTS = {
     'chat', 'whisper', 'gm_chat', 'party_chat',
+    'skill_up',
     'npc_message', 'npc_next', 'npc_close', 'npc_choice',
     'npc_str_input_request', 'npc_int_input_request',
     'storage_open', 'storage_add', 'storage_remove', 'storage_close',

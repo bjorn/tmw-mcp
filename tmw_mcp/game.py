@@ -39,6 +39,7 @@ from .packets import (
     build_change_dir,
     build_item_pickup,
     build_respawn_or_switch,
+    build_skill_up,
     build_npc_menu_choice,
     build_npc_next,
     build_npc_close,
@@ -96,6 +97,8 @@ from .packets import (
     TradeComplete,
     BeingChangeLook,
     SkillDamage,
+    SkillInfo,
+    SkillList,
     BeingStatusChange,
     PlayerStatusChange,
     BeingEffect,
@@ -261,6 +264,20 @@ class PlayerState:
     gm_level: int = 0
 
 
+@dataclass
+class SkillRaise:
+    """tmwAthena acknowledges a raise before sending the new point balance."""
+    skill_id: int
+    level: int
+    deadline: float
+    acknowledged: bool = False
+    points_left: int | None = None
+
+    @property
+    def pending(self) -> bool:
+        return self.points_left is None and time.monotonic() < self.deadline
+
+
 class GameClient:
     """Full TMW game client."""
 
@@ -282,6 +299,8 @@ class GameClient:
 
         # Game state
         self.player = PlayerState()
+        self.skills: dict[int, SkillInfo] | None = None
+        self.last_skill_raise: SkillRaise | None = None
         self.beings: dict[int, Being] = {}
         self.floor_items: dict[int, FloorItem] = {}
         self.inventory: dict[int, InventoryItem] = {}  # index -> item
@@ -579,6 +598,9 @@ class GameClient:
         self.player.max_hp = chosen.max_hp
         self.player.sp = chosen.sp
         self.player.max_sp = chosen.max_sp
+        self.player.skill_point = chosen.skill_point
+        self.skills = None
+        self.last_skill_raise = None
 
         # Step 3: Select character
         map_info = self.select_character(chosen.char_num)
@@ -813,7 +835,26 @@ class GameClient:
 
         elif isinstance(pkt, StatUpdate1):
             self._apply_stat(pkt.sp_type, pkt.value)
+            request = self.last_skill_raise
+            if (pkt.sp_type == SP_SKILLPOINT and request and request.acknowledged
+                    and request.points_left is None):
+                request.points_left = pkt.value
             return ('stat', pkt)
+
+        elif isinstance(pkt, SkillList):
+            self.skills = {s.skill_id: s for s in pkt.skills if s.level > 0}
+            return ('skills', pkt)
+
+        elif isinstance(pkt, SkillInfo):
+            # 0x010e omits the focus flags supplied by the full list.
+            if self.skills is not None:
+                previous = self.skills.get(pkt.skill_id)
+                self.skills[pkt.skill_id] = SkillInfo(
+                    pkt.skill_id, pkt.level, pkt.can_raise, previous.flags if previous else 0)
+            request = self.last_skill_raise
+            if request and (pkt.skill_id, pkt.level) == (request.skill_id, request.level):
+                request.acknowledged = True
+            return ('skill_up', pkt)
 
         elif isinstance(pkt, StatUpdate5):
             self.player.status_point = pkt.status_point
@@ -1292,6 +1333,26 @@ class GameClient:
         """Stand up."""
         self.map_conn.send_packet(build_player_action(0, 3))
 
+    def raise_skill(self, skill_id: int, level: int):
+        """Check the intended level again before sending the ID-only request."""
+        if type(skill_id) is not int or type(level) is not int or not 0 < skill_id <= 65535:
+            raise ValueError('Specify an integer skill ID and next level')
+        if self.last_skill_raise and self.last_skill_raise.pending:
+            raise ValueError('Wait for the previous skill increase')
+        if self.skills is None:
+            raise ValueError('Waiting for the learned skill list')
+        skill = self.skills.get(skill_id)
+        if not skill or skill.level <= 0:
+            raise ValueError('This skill has not been learned')
+        if not skill.can_raise:
+            raise ValueError('This skill cannot be raised with points at its current level')
+        if level != skill.level + 1:
+            raise ValueError(f'Only the next level ({skill.level + 1}) can be requested')
+        if self.player.skill_point < skill.cost:
+            raise ValueError(f'Need {skill.cost} skill points, have {self.player.skill_point}')
+        self.map_conn.send_packet(build_skill_up(skill_id))
+        self.last_skill_raise = SkillRaise(skill_id, level, time.monotonic() + 5)
+
     def emote(self, emote_id: int):
         """Show an emote sprite above the character.
 
@@ -1524,6 +1585,7 @@ class GameClient:
             f'Job: {p.job_exp}/{p.next_job_exp} Zeny: {p.zeny}',
             f'STR:{p.str_} AGI:{p.agi} VIT:{p.vit} '
             f'INT:{p.int_} DEX:{p.dex} LUK:{p.luk}',
+            f'Status points: {p.status_point} Skill points: {p.skill_point}',
         ]
         return '\n'.join(lines)
 

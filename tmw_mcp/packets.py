@@ -263,6 +263,11 @@ def build_stat_increase(sp_type: int) -> bytes:
     return struct.pack('<HHB', 0x00bb, sp_type, 0)
 
 
+def build_skill_up(skill_id: int) -> bytes:
+    """0x0112: Request one level in a learned skill."""
+    return struct.pack('<HH', 0x0112, skill_id)
+
+
 def build_item_pickup(object_id: int) -> bytes:
     """0x009f: Pick up an item from the ground."""
     return struct.pack('<HI', 0x009f, object_id)
@@ -845,6 +850,24 @@ class PlayerWarp:
     y: int = 0
 
 @dataclass
+class SkillInfo:
+    """A learned skill in 0x010f, or a level update (0x010e) without flags."""
+    skill_id: int
+    level: int
+    can_raise: bool
+    flags: int = 0
+
+    @property
+    def cost(self) -> int:
+        # tmwAthena pc_skillup charges the current level. SP is for casting.
+        return self.level
+
+@dataclass
+class SkillList:
+    """0x010f: Complete list, including skills taught only by NPCs."""
+    skills: list[SkillInfo]
+
+@dataclass
 class SkillDamage:
     """0x01de"""
     skill_id: int = 0
@@ -1327,6 +1350,20 @@ def parse_packet(packet_id: int, data: bytes):
         account_id = struct.unpack_from('<I', data, 4)[0]
         message = data[8:length].rstrip(b'\x00').decode('utf-8', errors='replace')
         return PartyMessage(account_id=account_id, message=message)
+
+    elif packet_id == 0x010e and len(data) == 11:
+        skill_id, level, can_raise = struct.unpack_from('<HH4xB', data, 2)
+        return SkillInfo(skill_id, level, can_raise == 1)
+
+    elif packet_id == 0x010f and len(data) >= 4:
+        length = struct.unpack_from('<H', data, 2)[0]
+        # A partial snapshot must never replace a valid list.
+        if length == len(data) and (length - 4) % 37 == 0:
+            return SkillList([
+                SkillInfo(skill_id, level, can_raise == 1, flags)
+                for skill_id, flags, level, can_raise
+                in struct.iter_unpack('<H2xHH28xB', data[4:])
+            ])
 
     elif packet_id == 0x0119:
         return PlayerStatusChange(
