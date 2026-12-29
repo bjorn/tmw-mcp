@@ -345,6 +345,7 @@ class GameClient:
         self._follow_last_seen_at: float = 0.0
         self._follow_last_seen_pos: tuple[int, int] | None = None
         self._follow_last_seen_map: str = ''
+        self._follow_next_walk: float = 0.0
         # Seconds we wait for the target to reappear before giving up.
         self._follow_timeout: float = 10.0
         # Legacy alias: some external code still reads _follow_target as an
@@ -621,6 +622,16 @@ class GameClient:
                     break
         return events
 
+    def _follow_map_changed(self):
+        """Forget the old entrance even when a warp stays on the same map."""
+        if self._follow_target_name:
+            self._follow_last_seen_map = self.player.map_name
+            self._follow_last_seen_pos = None
+            self._follow_last_seen_at = time.time()
+            self._follow_target_id = self._follow_target = 0
+            self._follow_next_walk = 0.0
+            self._follow_state = 'waiting'
+
     def _handle_packet(self, pkt):
         """Handle a parsed packet and update game state. Returns event tuple or None."""
         if isinstance(pkt, BeingVisible):
@@ -644,7 +655,14 @@ class GameClient:
             return ('being_visible', pkt)
 
         elif isinstance(pkt, BeingMove):
-            b = self.beings.get(pkt.block_id, Being())
+            b = self.beings.get(pkt.block_id)
+            if b is None:
+                # After a warp a moving player can first appear in a move
+                # packet. Resolve their name once, without waiting for a scan.
+                b = Being()
+                if (self._follow_target_name and self._follow_target_id not in self.beings
+                        and pkt.block_id != self.account_id and pkt.species < 1002):
+                    self.request_name(pkt.block_id)
             b.block_id = pkt.block_id
             b.species = pkt.species
             b.x = pkt.x1
@@ -668,7 +686,17 @@ class GameClient:
             return ('being_spawn', pkt)
 
         elif isinstance(pkt, BeingRemove):
-            self.beings.pop(pkt.block_id, None)
+            b = self.beings.pop(pkt.block_id, None)
+            # A name, move and removal can arrive together before the
+            # next follow tick, even on the first read after landing.
+            if (b and self._follow_target_name and pkt.block_id != self.account_id
+                    and (pkt.block_id == self._follow_target_id or
+                         (not self._follow_target_id and
+                          b.name.lower() == self._follow_target_name.lower()))):
+                # Ordinary exits can send gone (0) as well as warped (3).
+                self._follow_state = 'following'
+                self._follow_last_seen_at = time.time()
+                self._follow_last_seen_pos = (b.x, b.y) if pkt.reason in (0, 3) else None
             if pkt.block_id == self.account_id and pkt.reason == 1:
                 self.cancel_pickups()
             return ('being_remove', pkt)
@@ -683,6 +711,11 @@ class GameClient:
             self.player.y = pkt.y0
             self._walk_dest = (pkt.x1, pkt.y1)
             self._walk_response_received = True
+            if (self._follow_target_name and self._path_goal is None
+                    and (old_x, old_y) != (pkt.x0, pkt.y0)):
+                # When retargeting in mid-stride we have already walked
+                # part of the distance since the previous acknowledgement.
+                self._walk_arrival = time.time() + self._walk_duration(pkt.x1, pkt.y1)
             if abs(pkt.x0 - old_x) > 1 or abs(pkt.y0 - old_y) > 1:
                 # Expected when a new walk is issued mid-stride — the server
                 # has moved us tile-by-tile since our last position update.
@@ -700,6 +733,9 @@ class GameClient:
             if pkt.block_id == self.account_id:
                 self.player.x = pkt.x
                 self.player.y = pkt.y
+                if self._follow_target_name and self._path_goal is None:
+                    self._walk_dest = None
+                    self._walk_response_received = True
             return ('stop', pkt)
 
         elif isinstance(pkt, BeingAction):
@@ -757,6 +793,7 @@ class GameClient:
             self.floor_items.clear()
             # A warp does not end the NPC session (TMWA keeps npc_id).
             self._cancel_path()
+            self._follow_map_changed()
             self.map_conn.send_packet(build_map_loaded())
             return ('map_change', pkt)
 
@@ -769,6 +806,7 @@ class GameClient:
             self.beings.clear()
             self.floor_items.clear()
             self._cancel_path()
+            self._follow_map_changed()
             self.map_conn.close()
             self.connect_map_server(pkt.ip, pkt.port)
             return ('map_server_change', pkt)
@@ -1096,6 +1134,13 @@ class GameClient:
         self._snap_walk_position()
         self._walk_step(x, y)
 
+    def _walk_duration(self, x: int, y: int) -> float:
+        """Estimate travel time from the current tile at the server's speed."""
+        dx, dy = abs(x - self.player.x), abs(y - self.player.y)
+        # Diagonal tiles take 1.4 times as long as cardinal tiles.
+        # See calc_next_walk_step in tmwa/src/map/pc.cpp.
+        return (max(dx, dy) + 0.4 * min(dx, dy)) * self.player.speed / 1000.0
+
     def _walk_step(self, x: int, y: int):
         """Send a single walk packet. Clamps to stay under the server's walkpath limit (MAX_WALKPATH=48)."""
         px, py = self.player.x, self.player.y
@@ -1106,16 +1151,9 @@ class GameClient:
             scale = max_dist / max(adx, ady)
             x = px + int(dx * scale)
             y = py + int(dy * scale)
-            adx, ady = abs(x - px), abs(y - py)
-        # Server walks diagonally first, then cardinal for the remainder.
-        # Diagonal tiles take speed * 1.4, cardinal tiles take speed.
-        # (see calc_next_walk_step in tmwa/src/map/pc.cpp)
-        speed_s = self.player.speed / 1000.0  # ms -> seconds
-        diagonal = min(adx, ady)
-        cardinal = adx + ady - 2 * diagonal
         now = time.time()
         self._walk_sent_at = now
-        self._walk_arrival = now + diagonal * speed_s * 1.4 + cardinal * speed_s
+        self._walk_arrival = now + self._walk_duration(x, y)
         self._walk_response_received = False
         self.map_conn.send_packet(build_walk(x, y))
 

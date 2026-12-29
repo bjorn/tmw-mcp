@@ -22,6 +22,7 @@ import os
 import sys
 import time
 
+from . import maps
 from .game import GameClient
 from .items import item_name
 from .paths import (
@@ -496,6 +497,7 @@ def start_follow(client: GameClient, name_or_id: str) -> str:
     client._follow_target_id = _resolve_follow_target(client, resolved_name)
     client._follow_last_seen_map = client.player.map_name
     client._follow_last_seen_at = time.time()
+    client._follow_next_walk = 0.0
     # Stop hunting so the two auto-behaviours don't fight for the path.
     client._hunt_type = ''
     client._hunt_home = None
@@ -520,41 +522,93 @@ def stop_follow(client: GameClient) -> None:
     client._follow_last_seen_pos = None
     client._follow_last_seen_map = ''
     client._follow_last_seen_at = 0.0
+    client._follow_next_walk = 0.0
     client._follow_target = 0
+
+
+def _follow_map(map_name: str) -> maps.CollisionMap | None:
+    try:
+        return maps.load_collision(map_name)
+    except Exception:
+        log.debug('Could not load collision data for %s', map_name, exc_info=True)
+        return None
+
+
+def _follow_waypoint(cmap: maps.CollisionMap, path: list[tuple[int, int]]) -> tuple[int, int]:
+    """Pick a short walk whose diagonal-first shortcut avoids other exits."""
+    # TMWA tries diagonal steps before cardinal ones. A single walk to
+    # the end of our path can cut across a warp we planned to go around.
+    # Back up to an earlier waypoint, within the server's walk limit.
+    for tx, ty in reversed(path[2:25]):
+        x, y = path[0]
+        while True:
+            x += max(-1, min(1, tx - x))
+            y += max(-1, min(1, ty - y))
+            if (x, y) == (tx, ty):
+                return tx, ty
+            if cmap.is_warp(x, y):
+                break
+    return path[1]
+
+
+def _chase(client: GameClient, x: int, y: int) -> None:
+    """Stay one tile short until the leader disappears on a known warp."""
+    px, py = client.player.x, client.player.y
+    gap = 0 if client._follow_state == 'warping' else 1
+    if max(abs(x - px), abs(y - py)) <= gap:
+        return
+    # Packet batches make the event loop rate variable. React immediately
+    # after acquiring the leader, then pace changes to the destination.
+    now = time.monotonic()
+    if now < client._follow_next_walk:
+        return
+    if (client._follow_next_walk and not client._walk_response_received
+            and time.time() < client._walk_sent_at + client._WALK_ACK_TIMEOUT):
+        return
+    if client._walk_dest:
+        wx, wy = client._walk_dest
+        if max(abs(x - wx), abs(y - wy)) <= gap:
+            return
+
+    client._follow_next_walk = now + 0.35
+    cmap = _follow_map(client.player.map_name)
+    if cmap is not None:
+        # A geometric offset can point into a wall around a corner.
+        path = cmap.find_path(px, py, x, y, avoid_warps=True, max_nodes=1500)
+        if not path or len(path) <= 1 + gap:
+            return
+        if gap:
+            path.pop()
+        dest = _follow_waypoint(cmap, path)
+    elif gap:
+        dest = (x + max(-1, min(1, px - x)), y + max(-1, min(1, py - y)))
+    else:
+        return
+    if dest != client._walk_dest:
+        client.walk_to(*dest)
 
 
 def _tick_follow(client: GameClient, tick_count: int) -> None:
     """One tick of follow logic. Called from run_auto_behaviors.
 
     States:
-      * following: target visible on our map; chase to within 3 tiles.
+      * following: target visible on our map, chase to an adjacent tile.
       * warping: target stepped onto a warp tile, we've sent ourselves
         after them and are waiting for our own map change.
       * waiting: target out of sight (just out of view, or on another
         map). Re-resolve on each tick; time out after
         ``_follow_timeout`` seconds.
 
-    Map changes are detected by comparing ``client.player.map_name`` with
-    ``_follow_last_seen_map``: when they diverge, we reset spatial state
-    and drop back to waiting on the new map until the target reappears.
+    The client clears spatial state on every map change packet.
     """
     name = client._follow_target_name
-    state = client._follow_state
     now = time.time()
 
     # Did our own map change since the last tick? If so, drop any per-map
     # caches and start re-searching by name on the new map.
     cur_map = client.player.map_name
     if cur_map != client._follow_last_seen_map:
-        client._follow_last_seen_map = cur_map
-        client._follow_target_id = 0
-        client._follow_last_seen_pos = None
-        client._follow_target = 0
-        # Treat the bot's own warp as fresh contact: refresh the seen-at
-        # clock so the timeout doesn't fire mid-transition.
-        client._follow_last_seen_at = now
-        client._follow_state = 'waiting'
-        state = 'waiting'
+        client._follow_map_changed()
 
     # Try to resolve the target by name on every tick; this is the cheap
     # part of robustness across portal flickers.
@@ -566,42 +620,13 @@ def _tick_follow(client: GameClient, tick_count: int) -> None:
         client._follow_last_seen_pos = (target.x, target.y)
         client._follow_last_seen_at = now
         client._follow_state = 'following'
-        # Only push a fresh walk every ~1.6s (8 ticks); the walk packet
-        # is heavy and the server walks tile-by-tile anyway.
-        if tick_count % 8 == 0:
-            px, py = client.player.x, client.player.y
-            dx = abs(target.x - px)
-            dy = abs(target.y - py)
-            if dx > 3 or dy > 3:
-                tx = target.x + (1 if px > target.x else -1 if px < target.x else 0)
-                ty = target.y + (1 if py > target.y else -1 if py < target.y else 0)
-                client.walk_to(tx, ty)
+        _chase(client, target.x, target.y)
         return
 
     # Target is not currently visible.
     client._follow_target_id = 0
     client._follow_target = 0
     last_pos = client._follow_last_seen_pos
-    # If they vanished right next to a warp tile and we know where it
-    # was, walk onto that tile so the server warps us behind them.
-    if state == 'following' and last_pos is not None:
-        # Use the map collision data we already cache in maps.py.
-        try:
-            from .maps import load_collision
-            cmap = load_collision(cur_map)
-        except Exception:
-            cmap = None
-        on_warp = bool(cmap and cmap.is_warp(last_pos[0], last_pos[1]))
-        if on_warp:
-            client._follow_state = 'warping'
-            # Walk onto the warp tile. Server will move us to the
-            # destination map; the map-change handler resets state.
-            client.walk_to(last_pos[0], last_pos[1])
-            return
-        # Otherwise they just moved out of view; sit tight and poll.
-        client._follow_state = 'waiting'
-        return
-
     # Timeout handling: if the target stays missing for too long, give up.
     if now - client._follow_last_seen_at > client._follow_timeout:
         write_log(
@@ -610,7 +635,16 @@ def _tick_follow(client: GameClient, tick_count: int) -> None:
         )
         stop_follow(client)
         return
-    # Stay in the current waiting/warping state.
+    # Only enter a known warp after seeing the leader disappear on it.
+    if client._follow_state == 'following':
+        cmap = _follow_map(cur_map)
+        if last_pos and cmap and cmap.is_warp(*last_pos):
+            client._follow_state = 'warping'
+            client._follow_next_walk = 0.0
+        else:
+            client._follow_state = 'waiting'
+    if client._follow_state == 'warping' and last_pos:
+        _chase(client, *last_pos)
 
 
 def _queue_nearby_pickups(client: GameClient) -> bool:
@@ -716,7 +750,7 @@ def run_auto_behaviors(client: GameClient, tick_count: int):
         client.map_conn.send_packet(build_npc_close(board_target))
         client.map_conn.send_packet(build_npc_click(board_target))
 
-    # Follow: stay within 3 tiles of target player, handling map transitions.
+    # Follow the target between maps.
     # Runs every tick (~0.2s) so we can react to the target disappearing
     # near a warp tile within a single map step.
     if client._follow_target_name:
