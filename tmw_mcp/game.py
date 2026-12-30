@@ -38,6 +38,7 @@ from .packets import (
     build_whisper,
     build_change_dir,
     build_item_pickup,
+    build_drop_item,
     build_respawn_or_switch,
     build_skill_up,
     build_npc_menu_choice,
@@ -217,6 +218,15 @@ class FloorItem:
     x: int = 0
     y: int = 0
     pickup_after: float = field(default=0.0, repr=False, compare=False)
+    auto_pickup: bool = field(default=True, compare=False)
+
+
+@dataclass
+class PendingDrop:
+    name_id: int
+    amount: int
+    deadline: float
+    stack: FloorItem | None = None
 
 
 @dataclass
@@ -347,6 +357,7 @@ class GameClient:
         self._pickup_queue: dict[int, tuple[FloorItem, Callable[[int], None] | None]] = {}
         self._pickup_active = False
         self._next_pickup_at = 0.0
+        self._outgoing_drops: dict[int, PendingDrop] = {}
 
         # Behavior state (used by run_auto_behaviors)
         self._auto_attack_target: int = 0
@@ -813,6 +824,7 @@ class GameClient:
             self.player.y = pkt.y
             self.beings.clear()
             self.floor_items.clear()
+            self._outgoing_drops.clear()
             # A warp does not end the NPC session (TMWA keeps npc_id).
             self._cancel_path()
             self._follow_map_changed()
@@ -827,6 +839,7 @@ class GameClient:
             self.player.y = pkt.y
             self.beings.clear()
             self.floor_items.clear()
+            self._outgoing_drops.clear()
             self._cancel_path()
             self._follow_map_changed()
             self.map_conn.close()
@@ -870,15 +883,31 @@ class GameClient:
             return ('stats', pkt)
 
         elif isinstance(pkt, ItemVisible):
-            self.floor_items[pkt.block_id] = FloorItem(
+            item = FloorItem(
                 block_id=pkt.block_id, name_id=pkt.name_id,
                 amount=pkt.amount, x=pkt.x, y=pkt.y)
+            # A visibility refresh must preserve pending pickups and deliberate drops.
+            if self.floor_items.get(pkt.block_id) != item:
+                self.floor_items[pkt.block_id] = item
             return ('item_visible', pkt)
 
         elif isinstance(pkt, ItemDropped):
-            self.floor_items[pkt.block_id] = FloorItem(
+            item = self.floor_items[pkt.block_id] = FloorItem(
                 block_id=pkt.block_id, name_id=pkt.name_id,
                 amount=pkt.amount, x=pkt.x, y=pkt.y)
+            # tmwAthena broadcasts a new stack just before confirming its
+            # removal. The packet omits ownership. While walking, the server
+            # can be several tiles ahead of the last reported position.
+            if self._outgoing_drops and (self._walk_dest or
+                                         max(abs(pkt.x - self.player.x), abs(pkt.y - self.player.y)) <= 1):
+                for slot, drop in list(self._outgoing_drops.items()):
+                    if time.monotonic() > drop.deadline:
+                        del self._outgoing_drops[slot]
+                    elif (pkt.name_id, pkt.amount) == (drop.name_id, drop.amount):
+                        if drop.stack:
+                            drop.stack.pickup_after = 0
+                        drop.stack = item
+                        item.pickup_after = drop.deadline
             return ('item_dropped', pkt)
 
         elif isinstance(pkt, ItemRemove):
@@ -938,6 +967,10 @@ class GameClient:
             return ('inventory_add', pkt)
 
         elif isinstance(pkt, InventoryRemove):
+            drop = self._outgoing_drops.pop(pkt.index, None)
+            if (drop and drop.stack and pkt.amount == drop.amount
+                    and time.monotonic() <= drop.deadline):
+                drop.stack.auto_pickup = False
             if pkt.index in self.inventory:
                 self.inventory[pkt.index].amount -= pkt.amount
                 if self.inventory[pkt.index].amount <= 0:
@@ -971,11 +1004,12 @@ class GameClient:
             return ('equip_result', pkt)
 
         elif isinstance(pkt, ItemUseResult):
-            if pkt.index in self.inventory:
+            item = self.inventory.get(pkt.index)
+            if pkt.ok and pkt.block_id == self.account_id and item and item.name_id == pkt.name_id:
                 if pkt.amount <= 0:
                     del self.inventory[pkt.index]
                 else:
-                    self.inventory[pkt.index].amount = pkt.amount
+                    item.amount = pkt.amount
             return ('item_use_result', pkt)
 
         elif isinstance(pkt, OnlineList):
@@ -1369,6 +1403,12 @@ class GameClient:
         """Pick up an item."""
         self.map_conn.send_packet(build_item_pickup(item_id))
         self._next_pickup_at = time.monotonic() + self._PICKUP_INTERVAL
+
+    def drop_item(self, index: int, amount: int):
+        """Leave a stack on the ground without hunt mode collecting it again."""
+        name_id = self.inventory[index].name_id
+        self.map_conn.send_packet(build_drop_item(index, amount))
+        self._outgoing_drops[index] = PendingDrop(name_id, amount, time.monotonic() + 5)
 
     def cancel_pickups(self):
         """Stop collecting drops without interrupting an unrelated walk."""

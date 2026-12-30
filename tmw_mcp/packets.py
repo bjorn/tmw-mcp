@@ -664,7 +664,7 @@ class InventoryRemove:
 
 @dataclass
 class ItemUseResult:
-    """0x01c8: Item use result with remaining amount."""
+    """0x01c8 success or 0x00a8 rejection (slot and amount only)."""
     index: int = 0
     name_id: int = 0
     block_id: int = 0
@@ -1425,6 +1425,10 @@ def parse_packet(packet_id: int, data: bytes):
             members.append((aid, name, map_name, leader, online))
             offset += 46
         return PartyInfo(party_name=party_name, members=members)
+
+    elif packet_id == 0x00a8:
+        index, amount, ok = struct.unpack_from('<HHB', data, 2)
+        return ItemUseResult(index=index, amount=amount, ok=ok)
 
     elif packet_id == 0x01c8:
         return ItemUseResult(

@@ -151,6 +151,13 @@ points. Use `skill_up` with `skill_id` and the desired next `level` for a
 single increase. Check the server result before spending more. Learning
 a skill or changing focus still requires the appropriate NPC.
 
+## Dropping items during a hunt
+
+Hunting leaves deliberately dropped stacks on the ground. The server
+omits the owner, so the client matches the last new stack of the requested
+type and quantity before the server confirms removal from the slot.
+You can still pick that stack up explicitly.
+
 ## Item storage
 
 Click a chest or open item storage through a banker's dialog, then use `storage` to list

@@ -655,7 +655,7 @@ def _tick_follow(client: GameClient, tick_count: int) -> None:
 def _queue_nearby_pickups(client: GameClient) -> bool:
     now = time.monotonic()
     for item in client.nearby_items(radius=5):
-        if now >= item.pickup_after:
+        if item.auto_pickup and now >= item.pickup_after:
             client.queue_pickup(item.block_id)
     return bool(client._pickup_queue)
 

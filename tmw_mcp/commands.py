@@ -451,14 +451,13 @@ def execute_tool_command(client: GameClient, cmd: str, kw: dict,
         return f'Will auto-exit ferry after {bells} bell(s)'
 
     elif cmd == 'drop':
-        from .packets import build_drop_item
         index = kw['index']
         amount = kw.get('amount', 0)
         item = client.inventory.get(index)
         if not item:
             return f'No item at index {index}'
         drop_amount = amount if amount > 0 else item.amount
-        client.map_conn.send_packet(build_drop_item(index, drop_amount))
+        client.drop_item(index, drop_amount)
         name = item_name(item.name_id)
         return f'Dropping {drop_amount}x {name} from slot [{index}]'
 
